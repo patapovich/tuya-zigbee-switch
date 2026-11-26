@@ -157,9 +157,11 @@ jobs:
     # index files stay where they are. The index moves off the raw links only after the assets
     # were checked against the files, so it names files that exist at every moment.
     # Undownloaded releases beyond the 10 newest of a prefix go (their tags stay). One run per
-    # board (--bin-dir): every board's files have the same names. A board this build left out
-    # has no entry: its run publishes nothing. The pinned entries (--pinned) are an earlier
-    # build's: left alone, and their release is never deleted.
+    # release, its boards named (--bin-dir): every board's files have the same names, so the
+    # ZDMS16-2 and ZDMS16-1 images of the one zdms16-2 release are named <board>-<file name>.
+    # A board this build left out has no entry: its run publishes nothing (the ZDMS16-2 alone
+    # keeps the plain file names). The pinned entries (--pinned) are an earlier build's: left
+    # alone, and their release is never deleted.
     - name: Publish OTA images as release assets
       if: github.repository == 'patapovich/tuya-zigbee-switch' && github.ref_name == 'home-dimmer_build'
       env:
@@ -170,10 +172,13 @@ jobs:
         CHANGELOG="Build changelog: https://github.com/$GITHUB_REPOSITORY/blob/home-dimmer/docs/changelog_home_dimmer.md"
         PINNED=(--pinned zigbee2mqtt/ota/pinned_router.json --pinned zigbee2mqtt/ota/pinned_router-FORCE.json)
         python3 helper_scripts/ota_release_assets.py \
-          --repo "$GITHUB_REPOSITORY" --tag-prefix zdms16-2 --name "AVATTO ZDMS16-2" \
-          --bin-dir bin/router/MODULE_AVATTO_ZDMS16_2 "${PINNED[@]}" \
+          --repo "$GITHUB_REPOSITORY" --tag-prefix zdms16-2 --name "AVATTO ZDMS16-2 / ZDMS16-1" \
+          --bin-dir bin/router/MODULE_AVATTO_ZDMS16_2 --bin-dir bin/router/MODULE_AVATTO_ZDMS16_1 "${PINNED[@]}" \
+          --board-label "MODULE_AVATTO_ZDMS16_2=AVATTO ZDMS16-2 (2 channels). The _TZE204_fjms2pi9 and _TZE284_fjms2pi9 names are UNTESTED (no unit converted yet): at your own risk" \
+          --board-label "MODULE_AVATTO_ZDMS16_1=AVATTO ZDMS16-1 (1 channel). UNTESTED (no unit converted yet): at your own risk; read the guide first" \
           --commit "$(git rev-parse HEAD)" --keep 10 --index-url "$INDEX_URL" --link "$CHANGELOG" \
           --link "Open Dimmer and the install guide: https://github.com/patapovich/open-dimmer" \
+          --link "Untested boards (ZDMS16-1, fjms2pi9), what to check first: https://github.com/patapovich/open-dimmer/blob/main/docs/other-boards.md" \
           zigbee2mqtt/ota/index_router.json zigbee2mqtt/ota/index_router-FORCE.json
         # the TS110E's factory dimming MCU is kept: no MCU image in it
         python3 helper_scripts/ota_release_assets.py \
