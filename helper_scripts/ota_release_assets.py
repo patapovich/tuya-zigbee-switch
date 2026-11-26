@@ -450,6 +450,11 @@ def main(argv: list[str], gh: GitHub | None = None, root: Path = Path(".")) -> i
     boards: dict[str, list[str]] = {}
     for asset, f in files:
         boards.setdefault(f.parent.name, []).append(asset)
+    # a labelled board without images: the build missed a board (e.g. an old fork-ci tip); fail
+    # instead of publishing a release whose title and text name it
+    if [b for b in labels if b not in boards]:
+        raise SystemExit(f"--board-label for {', '.join(b for b in labels if b not in boards)}: "
+                         f"no image of that board in the index files (boards: {', '.join(sorted(boards))})")
 
     # the commit the raw links pin; links already moved to the release (a run again) keep its tag
     pinned, have = pinned_of(entries), gh.tag_commit(tag)

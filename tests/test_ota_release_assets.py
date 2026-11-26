@@ -494,6 +494,17 @@ def test_two_boards_without_their_bin_dirs_are_refused(two_boards):
     assert gh.calls == []
 
 
+def test_a_labelled_board_without_images_stops_before_anything_is_published(tree):
+    """The build branch built one board only (an old fork-ci tip): no release is made under a
+    title and text that name the other board."""
+    gh = FakeGitHub()
+    before = (tree / "zigbee2mqtt/ota/index_router.json").read_text()
+    with pytest.raises(SystemExit, match="MODULE_Y: no image of that board"):
+        run(tree, gh, "--board-label", "MODULE_X=Board X", "--board-label", "MODULE_Y=Board Y")
+    assert gh.calls == []
+    assert (tree / "zigbee2mqtt/ota/index_router.json").read_text() == before
+
+
 def test_a_release_link_that_names_another_file_is_refused(tree):
     f = tree / "zigbee2mqtt/ota/index_router.json"
     data = json.loads(f.read_text())
