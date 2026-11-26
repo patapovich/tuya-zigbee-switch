@@ -2200,11 +2200,14 @@ const definitions = [
         {% endif %}
         configure: async (device, coordinatorEndpoint, logger) => {
             {% if device.secondary_mcu_image and device.dimmerNames %}
-            {% set last_endpoint = (device.switchNames | length) + (device.relayNames | length) + (device.coverSwitchNames | length) + (device.coverNames | length) + (device.dimmerNames | length) %}
+            {# the last endpoint only the converted module has: on a dimmer-only build the last wall
+               switch's (one per dimmer, after the dimmers), else the last dimmer's; with one dimmer
+               and no wall switch endpoints that would be endpoint 1, which the stock module has too #}
+            {% set last_endpoint = (device.switchNames | length) + (device.relayNames | length) + (device.coverSwitchNames | length) + (device.coverNames | length) + (device.dimmerNames | length) * (2 if device.dimmer_only else 1) %}
             // Right after the conversion from the stock firmware Zigbee2MQTT may still hold the
             // stock firmware's endpoints (1 and 242): its interview after the OTA can run before
-            // the converted module is back, and answers from its database. The binds below
-            // would then fail on the missing endpoint {{ last_endpoint }}: interview it again first.
+            // the converted module is back, and answers from its database. Endpoint {{ last_endpoint }}
+            // is then missing and the binds below would fail: interview it again first.
             if (!device.getEndpoint({{ last_endpoint }})) {
                 await device.interview(true);
             }

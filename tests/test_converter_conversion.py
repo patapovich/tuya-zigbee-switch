@@ -90,15 +90,26 @@ const run = async (missing) => {
 """
 
 
-def test_configure_interviews_first_when_endpoint_2_is_missing():
+def test_configure_interviews_first_when_only_the_stock_endpoints_are_known():
     """Right after the conversion Zigbee2MQTT's database can still have endpoints 1 and 242:
     configure interviews the module before it reads or binds anything, then binds endpoint 2."""
     out = json.loads(run_node(CONFIGURE_FRESH + """
-(async () => console.log(JSON.stringify(await run([2]))))();
+(async () => console.log(JSON.stringify(await run([2, 3, 4]))))();
 """))
     assert out["interview"] == [["interview", True]]
     assert out["firstInterview"] < out["firstRead"]
     assert out["binds2"] >= 1
+
+
+def test_zdms16_1_configure_interviews_first_when_only_the_stock_endpoints_are_known():
+    """The ZDMS16-1's light is endpoint 1, which the stock module has too: the guard looks at
+    endpoint 2 (the wall switch's, only the converted module has it)."""
+    out = json.loads(run_node(CONFIGURE_FRESH.replace('d.model === "ZDMS16-2"', 'd.model === "ZDMS16-1"') + """
+(async () => console.log(JSON.stringify([await run([2]), await run([])])))();
+"""))
+    stock, known = out
+    assert stock["interview"] == [["interview", True]] and stock["firstInterview"] < stock["firstRead"]
+    assert known["interview"] == []
 
 
 def test_configure_does_not_interview_a_known_module():
