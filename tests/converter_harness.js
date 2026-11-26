@@ -204,6 +204,10 @@ const fakes = {
                        {modelID: "TS0601", manufacturerName: "_TZE204_xxxxxxxx"}],
          model: "ZDMS16-2", vendor: "AVATTO", description: "Zigbee Module 2 channels Dimmer",
          exposes: ["stock exposes"], fromZigbee: ["stock fz"], toZigbee: ["stock tz"]},
+        {fingerprint: [{modelID: "TS0601", manufacturerName: "_TZE204_nqqylykc"},
+                       {modelID: "TS0601", manufacturerName: "_TZE204_tgdnh7pw"}],
+         model: "ZDMS16-1", vendor: "AVATTO", description: "Zigbee Module 1 channel Dimmer",
+         exposes: ["stock exposes 1"], fromZigbee: ["stock fz 1"], toZigbee: ["stock tz 1"]},
     ]},
     // the stock TS110E's own definition (zigbee-herdsman-converters devices/tuya.js)
     "zigbee-herdsman-converters/devices/tuya": {definitions: [

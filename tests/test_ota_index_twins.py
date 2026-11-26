@@ -28,9 +28,20 @@ def index_names(tmp_path: Path, board: str, db_file: Path) -> list[str]:
     return entry["manufacturerName"]
 
 
-def test_the_zdms16_2_conversion_is_offered_to_all_three_stock_names(tmp_path):
+def test_the_zdms16_2_conversion_is_offered_to_all_its_stock_names(tmp_path):
     names = index_names(tmp_path, "MODULE_AVATTO_ZDMS16_2", ROOT / "device_db.yaml")
-    assert names == ["_TZE284_jtbgusdc", "_TZE204_jtbgusdc", "_TZE204_o9gyszw2", "jtbgusdc"]
+    assert names == ["_TZE284_jtbgusdc", "_TZE204_jtbgusdc", "_TZE204_o9gyszw2",
+                     "_TZE204_fjms2pi9", "_TZE284_fjms2pi9", "jtbgusdc"]
+
+
+def test_the_zdms16_1_image_goes_to_the_1_channel_names_only(tmp_path):
+    """DM1 and DM2 builds have other config strings: a 1-channel name never gets the
+    2-channel image (a phantom second light) and a 2-channel name never the 1-channel one."""
+    one = index_names(tmp_path, "MODULE_AVATTO_ZDMS16_1", ROOT / "device_db.yaml")
+    assert one == ["_TZE284_nqqylykc", "_TZE204_2cyb66xl", "_TZE204_5cuocqty", "_TZE204_huu3td85",
+                   "_TZE204_nqqylykc", "_TZE284_huu3td85", "nqqylykc"]
+    two = index_names(tmp_path, "MODULE_AVATTO_ZDMS16_2", ROOT / "device_db.yaml")
+    assert not set(one) & set(two)
 
 
 def test_a_board_without_a_twin_keeps_its_own_names(tmp_path):

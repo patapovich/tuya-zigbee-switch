@@ -489,6 +489,278 @@ MODULE_AVATTO_A_TS0003:
   info: Supported
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/56
   store: https://www.aliexpress.com/item/1005007247647375.html
+MODULE_AVATTO_ZDMS16_1:
+  human_name: AVATTO ZDMS16-1
+  category: module
+  power: mains
+  neutral: required
+  output: triac
+  device_type: router
+  stock_model_name: TS0601
+  stock_manufacturer_name: _TZE284_nqqylykc
+  stock_converter_manufacturer: AVATTO
+  stock_converter_model: ZDMS16-1
+  override_z2m_device: ZDMS16-1
+  tuya_module: ZTU
+  mcu_family: Telink
+  mcu: TLSR8258
+  # One-channel AVATTO dimmer module (box label ZDMS16-Y1). UNTESTED: no unit of any
+  # ZDMS16-1 name has been converted. What is known: the ZTU runs Tuya's generic
+  # TL_common_link firmware, the same as the converted ZDMS16-2 units (the stock
+  # _TZE284_jtbgusdc ZTU app is byte for byte TL_common_link 1.0.14; appVersion 78 =
+  # 1.0.14, 74 = 1.0.10), so the stock OTA client and the -from_tuya path are the
+  # same. A 1-gang owner reports the same PCB without the second channel's parts and
+  # a 5-pin ZTU (tzs #387, #313); the MCU marking is not confirmed. Stock DPs as the
+  # ZDMS16-2's channel 1 (1..6, power-on 14).
+  # DM1, never DM2: the Wi-Fi 1-channel stock MCU (DMS16-W1) takes DPs 7..12 as channel 1
+  # (static analysis), so a second dimmer endpoint would move the one light.
+  # SWD3D7 as on the ZDMS16-2: ZTU pads D3/D7 are not on the 5-pin riser.
+  config_str: nqqylykc;TS0601-ZDMS16-1;DM1;M;SWD3D7;
+  # Carries the Open Dimmer firmware (PY32) like the ZDMS16-2 boards; the stock MCU is
+  # never touched unless the SWD wires are fitted.
+  secondary_mcu_image: true
+  # Dimmer endpoints only, as on the ZDMS16-2 boards.
+  dimmer_only: true
+  # Channel 1 settings of Open Dimmer (2.x), the same DPs and attributes as channel 1 of
+  # the ZDMS16-2; the stock MCU has none.
+  dp_attributes:
+    - {dp: "65", type: E, attr: "30", name: dimming_curve, dimmer: 1, min_mcu: 2, label: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).", values: {incandescent: 3, led: 1, led_deep: 4, led_deeper: 5, led_soft: 2, linear: 0, custom: 6}}
+    - {dp: "96", type: V, attr: "32", name: fade_on_time, dimmer: 1, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from dark to full when switched on (Open Dimmer firmware)"}
+    - {dp: "97", type: V, attr: "33", name: fade_off_time, dimmer: 1, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from full to dark when switched off (Open Dimmer firmware)"}
+    - {dp: "98", type: V, attr: "34", name: fade_off_slow_zone, dimmer: 1, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+    - {dp: "99", type: V, attr: "35", name: hold_time, dimmer: 1, min_mcu: 2, min: 100, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Wall switch hold over the whole range (Open Dimmer firmware)"}
+    - {dp: "9A", type: V, attr: "36", name: hold_slow_zone, dimmer: 1, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+  alt_config_str: null
+  old_manufacturer_names: null
+  old_zb_models: null
+  stock_manufacturer_id: 4417
+  stock_image_type: 54179
+  firmware_image_type: 47123
+  build: yes
+  status: in_progress
+  info: "UNTESTED (no unit converted yet): try at your own risk. Same ZTU firmware and OTA path as the converted ZDMS16-2 units; the dimming MCU of the 1-channel board is not confirmed. Reconfigure the device in Z2M after the update from stock"
+  threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
+  store: https://www.aliexpress.com/item/1005006832261783.html
+MODULE_AVATTO_ZDMS16_1_2CYB66XL:
+  human_name: AVATTO ZDMS16-1
+  category: module
+  power: mains
+  neutral: required
+  output: triac
+  device_type: router
+  stock_model_name: TS0601
+  stock_manufacturer_name: _TZE204_2cyb66xl
+  stock_converter_manufacturer: AVATTO
+  stock_converter_model: ZDMS16-1
+  override_z2m_device: ZDMS16-1
+  tuya_module: ZTU
+  mcu_family: Telink
+  mcu: TLSR8258
+  # Same as MODULE_AVATTO_ZDMS16_1, other stock manufacturer name (in zigbee-herdsman-converters only, no Zigbee2MQTT database entry seen).
+  # The manufacturer name is _TZE2x4_ + the product key the MCU reports, so another
+  # name means another MCU firmware build, not another board (inference).
+  config_str: nqqylykc;TS0601-ZDMS16-1;DM1;M;SWD3D7;
+  # Carries the Open Dimmer firmware (PY32) like the ZDMS16-2 boards; the stock MCU is
+  # never touched unless the SWD wires are fitted.
+  secondary_mcu_image: true
+  # Dimmer endpoints only, as on the ZDMS16-2 boards.
+  dimmer_only: true
+  # Channel 1 settings of Open Dimmer (2.x), the same DPs and attributes as channel 1 of
+  # the ZDMS16-2; the stock MCU has none.
+  dp_attributes:
+    - {dp: "65", type: E, attr: "30", name: dimming_curve, dimmer: 1, min_mcu: 2, label: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).", values: {incandescent: 3, led: 1, led_deep: 4, led_deeper: 5, led_soft: 2, linear: 0, custom: 6}}
+    - {dp: "96", type: V, attr: "32", name: fade_on_time, dimmer: 1, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from dark to full when switched on (Open Dimmer firmware)"}
+    - {dp: "97", type: V, attr: "33", name: fade_off_time, dimmer: 1, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from full to dark when switched off (Open Dimmer firmware)"}
+    - {dp: "98", type: V, attr: "34", name: fade_off_slow_zone, dimmer: 1, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+    - {dp: "99", type: V, attr: "35", name: hold_time, dimmer: 1, min_mcu: 2, min: 100, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Wall switch hold over the whole range (Open Dimmer firmware)"}
+    - {dp: "9A", type: V, attr: "36", name: hold_slow_zone, dimmer: 1, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+  alt_config_str: null
+  old_manufacturer_names: null
+  old_zb_models: null
+  stock_manufacturer_id: 4417
+  stock_image_type: 54179
+  firmware_image_type: 47124
+  build: yes
+  status: in_progress
+  info: "UNTESTED (no unit converted yet): try at your own risk. Same ZTU firmware and OTA path as the converted ZDMS16-2 units; the dimming MCU of the 1-channel board is not confirmed. Reconfigure the device in Z2M after the update from stock"
+  threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
+  store: https://www.aliexpress.com/item/1005006832261783.html
+MODULE_AVATTO_ZDMS16_1_5CUOCQTY:
+  human_name: AVATTO ZDMS16-1
+  category: module
+  power: mains
+  neutral: required
+  output: triac
+  device_type: router
+  stock_model_name: TS0601
+  stock_manufacturer_name: _TZE204_5cuocqty
+  stock_converter_manufacturer: AVATTO
+  stock_converter_model: ZDMS16-1
+  override_z2m_device: ZDMS16-1
+  tuya_module: ZTU
+  mcu_family: Telink
+  mcu: TLSR8258
+  # Same as MODULE_AVATTO_ZDMS16_1, other stock manufacturer name (app 74, Z2M #28000).
+  # The manufacturer name is _TZE2x4_ + the product key the MCU reports, so another
+  # name means another MCU firmware build, not another board (inference).
+  config_str: nqqylykc;TS0601-ZDMS16-1;DM1;M;SWD3D7;
+  # Carries the Open Dimmer firmware (PY32) like the ZDMS16-2 boards; the stock MCU is
+  # never touched unless the SWD wires are fitted.
+  secondary_mcu_image: true
+  # Dimmer endpoints only, as on the ZDMS16-2 boards.
+  dimmer_only: true
+  # Channel 1 settings of Open Dimmer (2.x), the same DPs and attributes as channel 1 of
+  # the ZDMS16-2; the stock MCU has none.
+  dp_attributes:
+    - {dp: "65", type: E, attr: "30", name: dimming_curve, dimmer: 1, min_mcu: 2, label: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).", values: {incandescent: 3, led: 1, led_deep: 4, led_deeper: 5, led_soft: 2, linear: 0, custom: 6}}
+    - {dp: "96", type: V, attr: "32", name: fade_on_time, dimmer: 1, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from dark to full when switched on (Open Dimmer firmware)"}
+    - {dp: "97", type: V, attr: "33", name: fade_off_time, dimmer: 1, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from full to dark when switched off (Open Dimmer firmware)"}
+    - {dp: "98", type: V, attr: "34", name: fade_off_slow_zone, dimmer: 1, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+    - {dp: "99", type: V, attr: "35", name: hold_time, dimmer: 1, min_mcu: 2, min: 100, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Wall switch hold over the whole range (Open Dimmer firmware)"}
+    - {dp: "9A", type: V, attr: "36", name: hold_slow_zone, dimmer: 1, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+  alt_config_str: null
+  old_manufacturer_names: null
+  old_zb_models: null
+  stock_manufacturer_id: 4417
+  stock_image_type: 54179
+  firmware_image_type: 47125
+  build: yes
+  status: in_progress
+  info: "UNTESTED (no unit converted yet): try at your own risk. Same ZTU firmware and OTA path as the converted ZDMS16-2 units; the dimming MCU of the 1-channel board is not confirmed. Reconfigure the device in Z2M after the update from stock"
+  threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
+  store: https://www.aliexpress.com/item/1005006832261783.html
+MODULE_AVATTO_ZDMS16_1_HUU3TD85:
+  human_name: AVATTO ZDMS16-1
+  category: module
+  power: mains
+  neutral: required
+  output: triac
+  device_type: router
+  stock_model_name: TS0601
+  stock_manufacturer_name: _TZE204_huu3td85
+  stock_converter_manufacturer: AVATTO
+  stock_converter_model: ZDMS16-1
+  override_z2m_device: ZDMS16-1
+  tuya_module: ZTU
+  mcu_family: Telink
+  mcu: TLSR8258
+  # Same as MODULE_AVATTO_ZDMS16_1, other stock manufacturer name (in zigbee-herdsman-converters only (PR #12012)).
+  # The manufacturer name is _TZE2x4_ + the product key the MCU reports, so another
+  # name means another MCU firmware build, not another board (inference).
+  config_str: nqqylykc;TS0601-ZDMS16-1;DM1;M;SWD3D7;
+  # Carries the Open Dimmer firmware (PY32) like the ZDMS16-2 boards; the stock MCU is
+  # never touched unless the SWD wires are fitted.
+  secondary_mcu_image: true
+  # Dimmer endpoints only, as on the ZDMS16-2 boards.
+  dimmer_only: true
+  # Channel 1 settings of Open Dimmer (2.x), the same DPs and attributes as channel 1 of
+  # the ZDMS16-2; the stock MCU has none.
+  dp_attributes:
+    - {dp: "65", type: E, attr: "30", name: dimming_curve, dimmer: 1, min_mcu: 2, label: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).", values: {incandescent: 3, led: 1, led_deep: 4, led_deeper: 5, led_soft: 2, linear: 0, custom: 6}}
+    - {dp: "96", type: V, attr: "32", name: fade_on_time, dimmer: 1, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from dark to full when switched on (Open Dimmer firmware)"}
+    - {dp: "97", type: V, attr: "33", name: fade_off_time, dimmer: 1, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from full to dark when switched off (Open Dimmer firmware)"}
+    - {dp: "98", type: V, attr: "34", name: fade_off_slow_zone, dimmer: 1, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+    - {dp: "99", type: V, attr: "35", name: hold_time, dimmer: 1, min_mcu: 2, min: 100, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Wall switch hold over the whole range (Open Dimmer firmware)"}
+    - {dp: "9A", type: V, attr: "36", name: hold_slow_zone, dimmer: 1, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+  alt_config_str: null
+  old_manufacturer_names: null
+  old_zb_models: null
+  stock_manufacturer_id: 4417
+  stock_image_type: 54179
+  firmware_image_type: 47126
+  build: yes
+  status: in_progress
+  info: "UNTESTED (no unit converted yet): try at your own risk. Same ZTU firmware and OTA path as the converted ZDMS16-2 units; the dimming MCU of the 1-channel board is not confirmed. Reconfigure the device in Z2M after the update from stock"
+  threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
+  store: https://www.aliexpress.com/item/1005006832261783.html
+MODULE_AVATTO_ZDMS16_1_TZE204:
+  human_name: AVATTO ZDMS16-1
+  category: module
+  power: mains
+  neutral: required
+  output: triac
+  device_type: router
+  stock_model_name: TS0601
+  stock_manufacturer_name: _TZE204_nqqylykc
+  stock_converter_manufacturer: AVATTO
+  stock_converter_model: ZDMS16-1
+  override_z2m_device: ZDMS16-1
+  tuya_module: ZTU
+  mcu_family: Telink
+  mcu: TLSR8258
+  # Same as MODULE_AVATTO_ZDMS16_1, other stock manufacturer name (app 74, Z2M #24946, box ZDMS16-Y1).
+  # The manufacturer name is _TZE2x4_ + the product key the MCU reports, so another
+  # name means another MCU firmware build, not another board (inference).
+  config_str: nqqylykc;TS0601-ZDMS16-1;DM1;M;SWD3D7;
+  # Carries the Open Dimmer firmware (PY32) like the ZDMS16-2 boards; the stock MCU is
+  # never touched unless the SWD wires are fitted.
+  secondary_mcu_image: true
+  # Dimmer endpoints only, as on the ZDMS16-2 boards.
+  dimmer_only: true
+  # Channel 1 settings of Open Dimmer (2.x), the same DPs and attributes as channel 1 of
+  # the ZDMS16-2; the stock MCU has none.
+  dp_attributes:
+    - {dp: "65", type: E, attr: "30", name: dimming_curve, dimmer: 1, min_mcu: 2, label: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).", values: {incandescent: 3, led: 1, led_deep: 4, led_deeper: 5, led_soft: 2, linear: 0, custom: 6}}
+    - {dp: "96", type: V, attr: "32", name: fade_on_time, dimmer: 1, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from dark to full when switched on (Open Dimmer firmware)"}
+    - {dp: "97", type: V, attr: "33", name: fade_off_time, dimmer: 1, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from full to dark when switched off (Open Dimmer firmware)"}
+    - {dp: "98", type: V, attr: "34", name: fade_off_slow_zone, dimmer: 1, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+    - {dp: "99", type: V, attr: "35", name: hold_time, dimmer: 1, min_mcu: 2, min: 100, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Wall switch hold over the whole range (Open Dimmer firmware)"}
+    - {dp: "9A", type: V, attr: "36", name: hold_slow_zone, dimmer: 1, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+  alt_config_str: null
+  old_manufacturer_names: null
+  old_zb_models: null
+  stock_manufacturer_id: 4417
+  stock_image_type: 54179
+  firmware_image_type: 47127
+  build: yes
+  status: in_progress
+  info: "UNTESTED (no unit converted yet): try at your own risk. Same ZTU firmware and OTA path as the converted ZDMS16-2 units; the dimming MCU of the 1-channel board is not confirmed. Reconfigure the device in Z2M after the update from stock"
+  threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
+  store: https://www.aliexpress.com/item/1005006832261783.html
+MODULE_AVATTO_ZDMS16_1_TZE284_HUU3TD85:
+  human_name: AVATTO ZDMS16-1
+  category: module
+  power: mains
+  neutral: required
+  output: triac
+  device_type: router
+  stock_model_name: TS0601
+  stock_manufacturer_name: _TZE284_huu3td85
+  stock_converter_manufacturer: AVATTO
+  stock_converter_model: ZDMS16-1
+  override_z2m_device: ZDMS16-1
+  tuya_module: ZTU
+  mcu_family: Telink
+  mcu: TLSR8258
+  # Same as MODULE_AVATTO_ZDMS16_1, other stock manufacturer name (in zigbee-herdsman-converters only (PR #12012)).
+  # The manufacturer name is _TZE2x4_ + the product key the MCU reports, so another
+  # name means another MCU firmware build, not another board (inference).
+  config_str: nqqylykc;TS0601-ZDMS16-1;DM1;M;SWD3D7;
+  # Carries the Open Dimmer firmware (PY32) like the ZDMS16-2 boards; the stock MCU is
+  # never touched unless the SWD wires are fitted.
+  secondary_mcu_image: true
+  # Dimmer endpoints only, as on the ZDMS16-2 boards.
+  dimmer_only: true
+  # Channel 1 settings of Open Dimmer (2.x), the same DPs and attributes as channel 1 of
+  # the ZDMS16-2; the stock MCU has none.
+  dp_attributes:
+    - {dp: "65", type: E, attr: "30", name: dimming_curve, dimmer: 1, min_mcu: 2, label: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).", values: {incandescent: 3, led: 1, led_deep: 4, led_deeper: 5, led_soft: 2, linear: 0, custom: 6}}
+    - {dp: "96", type: V, attr: "32", name: fade_on_time, dimmer: 1, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from dark to full when switched on (Open Dimmer firmware)"}
+    - {dp: "97", type: V, attr: "33", name: fade_off_time, dimmer: 1, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from full to dark when switched off (Open Dimmer firmware)"}
+    - {dp: "98", type: V, attr: "34", name: fade_off_slow_zone, dimmer: 1, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+    - {dp: "99", type: V, attr: "35", name: hold_time, dimmer: 1, min_mcu: 2, min: 100, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Wall switch hold over the whole range (Open Dimmer firmware)"}
+    - {dp: "9A", type: V, attr: "36", name: hold_slow_zone, dimmer: 1, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+  alt_config_str: null
+  old_manufacturer_names: null
+  old_zb_models: null
+  stock_manufacturer_id: 4417
+  stock_image_type: 54179
+  firmware_image_type: 47128
+  build: yes
+  status: in_progress
+  info: "UNTESTED (no unit converted yet): try at your own risk. Same ZTU firmware and OTA path as the converted ZDMS16-2 units; the dimming MCU of the 1-channel board is not confirmed. Reconfigure the device in Z2M after the update from stock"
+  threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
+  store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_AVATTO_ZDMS16_2:
   human_name: AVATTO ZDMS16-2
   category: module
@@ -671,6 +943,116 @@ MODULE_AVATTO_ZDMS16_2_O9GYSZW2:
   build: no
   status: in_progress
   info: Dimming by the secondary MCU. Reconfigure the device in Z2M after the update from stock
+  threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
+  store: https://www.aliexpress.com/item/1005006832261783.html
+MODULE_AVATTO_ZDMS16_2_FJMS2PI9:
+  human_name: AVATTO ZDMS16-2
+  category: module
+  power: mains
+  neutral: required
+  output: triac
+  device_type: router
+  stock_model_name: TS0601
+  stock_manufacturer_name: _TZE204_fjms2pi9
+  stock_converter_manufacturer: AVATTO
+  stock_converter_model: ZDMS16-2
+  override_z2m_device: ZDMS16-2
+  tuya_module: ZTU
+  mcu_family: Telink
+  mcu: TLSR8258
+  # Same as MODULE_AVATTO_ZDMS16_2, other stock manufacturer name. UNTESTED: no
+  # _TZE204_fjms2pi9 unit converted; zigbee-herdsman-converters lists it as a ZDMS16-2
+  # (PR #12012). The manufacturer name is _TZE2x4_ + the MCU's product key, so this is
+  # another MCU firmware build on the same ZTU firmware (inference). Same config as the
+  # other ZDMS16-2 boards (the converter keeps the definitions identical).
+  config_str: jtbgusdc;TS0601-ZDMS16-2;DM2;M;SWD3D7;
+  # Carries the Open Dimmer firmware (PY32) and updates an MCU that runs an older
+  # Open Dimmer version over the UART (tuya_mcu_ota.c); the stock MCU is never
+  # touched.
+  secondary_mcu_image: true
+  # Dimmer endpoints only: the firmware leaves out the GPIO buttons, LEDs,
+  # relays and battery and the switch, relay and cover endpoints, ~13 KB the
+  # OTA image needs below the SDK's limit; their tokens in a config are ignored.
+  dimmer_only: true
+  # Dimming curve, fade and hold per channel: DPs of Open Dimmer (2.x), the stock
+  # MCU has none. Shown in Z2M per the device option open_dimmer_settings.
+  dp_attributes:
+    - {dp: "65", type: E, attr: "30", name: dimming_curve, dimmer: 1, min_mcu: 2, label: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).", values: {incandescent: 3, led: 1, led_deep: 4, led_deeper: 5, led_soft: 2, linear: 0, custom: 6}}
+    - {dp: "66", type: E, attr: "31", name: dimming_curve, dimmer: 2, min_mcu: 2, label: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).", values: {incandescent: 3, led: 1, led_deep: 4, led_deeper: 5, led_soft: 2, linear: 0, custom: 6}}
+    - {dp: "96", type: V, attr: "32", name: fade_on_time, dimmer: 1, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from dark to full when switched on (Open Dimmer firmware)"}
+    - {dp: "97", type: V, attr: "33", name: fade_off_time, dimmer: 1, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from full to dark when switched off (Open Dimmer firmware)"}
+    - {dp: "98", type: V, attr: "34", name: fade_off_slow_zone, dimmer: 1, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+    - {dp: "99", type: V, attr: "35", name: hold_time, dimmer: 1, min_mcu: 2, min: 100, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Wall switch hold over the whole range (Open Dimmer firmware)"}
+    - {dp: "9A", type: V, attr: "36", name: hold_slow_zone, dimmer: 1, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+    - {dp: "9B", type: V, attr: "37", name: fade_on_time, dimmer: 2, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from dark to full when switched on (Open Dimmer firmware)"}
+    - {dp: "9C", type: V, attr: "38", name: fade_off_time, dimmer: 2, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from full to dark when switched off (Open Dimmer firmware)"}
+    - {dp: "9D", type: V, attr: "39", name: fade_off_slow_zone, dimmer: 2, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+    - {dp: "9E", type: V, attr: "3a", name: hold_time, dimmer: 2, min_mcu: 2, min: 100, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Wall switch hold over the whole range (Open Dimmer firmware)"}
+    - {dp: "9F", type: V, attr: "3b", name: hold_slow_zone, dimmer: 2, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+  alt_config_str: null
+  old_manufacturer_names: null
+  old_zb_models: null
+  stock_manufacturer_id: 4417
+  stock_image_type: 54179
+  firmware_image_type: 47129
+  build: yes
+  status: in_progress
+  info: "UNTESTED (no unit converted yet): try at your own risk. Same ZTU firmware and OTA path as the converted ZDMS16-2 units. Reconfigure the device in Z2M after the update from stock"
+  threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
+  store: https://www.aliexpress.com/item/1005006832261783.html
+MODULE_AVATTO_ZDMS16_2_TZE284_FJMS2PI9:
+  human_name: AVATTO ZDMS16-2
+  category: module
+  power: mains
+  neutral: required
+  output: triac
+  device_type: router
+  stock_model_name: TS0601
+  stock_manufacturer_name: _TZE284_fjms2pi9
+  stock_converter_manufacturer: AVATTO
+  stock_converter_model: ZDMS16-2
+  override_z2m_device: ZDMS16-2
+  tuya_module: ZTU
+  mcu_family: Telink
+  mcu: TLSR8258
+  # Same as MODULE_AVATTO_ZDMS16_2, other stock manufacturer name. UNTESTED: no
+  # _TZE284_fjms2pi9 unit converted; zigbee-herdsman-converters lists it as a ZDMS16-2
+  # (PR #12012). The manufacturer name is _TZE2x4_ + the MCU's product key, so this is
+  # another MCU firmware build on the same ZTU firmware (inference). Same config as the
+  # other ZDMS16-2 boards (the converter keeps the definitions identical).
+  config_str: jtbgusdc;TS0601-ZDMS16-2;DM2;M;SWD3D7;
+  # Carries the Open Dimmer firmware (PY32) and updates an MCU that runs an older
+  # Open Dimmer version over the UART (tuya_mcu_ota.c); the stock MCU is never
+  # touched.
+  secondary_mcu_image: true
+  # Dimmer endpoints only: the firmware leaves out the GPIO buttons, LEDs,
+  # relays and battery and the switch, relay and cover endpoints, ~13 KB the
+  # OTA image needs below the SDK's limit; their tokens in a config are ignored.
+  dimmer_only: true
+  # Dimming curve, fade and hold per channel: DPs of Open Dimmer (2.x), the stock
+  # MCU has none. Shown in Z2M per the device option open_dimmer_settings.
+  dp_attributes:
+    - {dp: "65", type: E, attr: "30", name: dimming_curve, dimmer: 1, min_mcu: 2, label: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).", values: {incandescent: 3, led: 1, led_deep: 4, led_deeper: 5, led_soft: 2, linear: 0, custom: 6}}
+    - {dp: "66", type: E, attr: "31", name: dimming_curve, dimmer: 2, min_mcu: 2, label: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).", values: {incandescent: 3, led: 1, led_deep: 4, led_deeper: 5, led_soft: 2, linear: 0, custom: 6}}
+    - {dp: "96", type: V, attr: "32", name: fade_on_time, dimmer: 1, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from dark to full when switched on (Open Dimmer firmware)"}
+    - {dp: "97", type: V, attr: "33", name: fade_off_time, dimmer: 1, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from full to dark when switched off (Open Dimmer firmware)"}
+    - {dp: "98", type: V, attr: "34", name: fade_off_slow_zone, dimmer: 1, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+    - {dp: "99", type: V, attr: "35", name: hold_time, dimmer: 1, min_mcu: 2, min: 100, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Wall switch hold over the whole range (Open Dimmer firmware)"}
+    - {dp: "9A", type: V, attr: "36", name: hold_slow_zone, dimmer: 1, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+    - {dp: "9B", type: V, attr: "37", name: fade_on_time, dimmer: 2, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from dark to full when switched on (Open Dimmer firmware)"}
+    - {dp: "9C", type: V, attr: "38", name: fade_off_time, dimmer: 2, min_mcu: 2, min: 0, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from full to dark when switched off (Open Dimmer firmware)"}
+    - {dp: "9D", type: V, attr: "39", name: fade_off_slow_zone, dimmer: 2, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+    - {dp: "9E", type: V, attr: "3a", name: hold_time, dimmer: 2, min_mcu: 2, min: 100, max: 10000, unit: "s", divisor: 1000, step: 0.05, label: "Wall switch hold over the whole range (Open Dimmer firmware)"}
+    - {dp: "9F", type: V, attr: "3b", name: hold_slow_zone, dimmer: 2, min_mcu: 2, min: 0, max: 100, unit: "%", label: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)"}
+  alt_config_str: null
+  old_manufacturer_names: null
+  old_zb_models: null
+  stock_manufacturer_id: 4417
+  stock_image_type: 54179
+  firmware_image_type: 47130
+  build: yes
+  status: in_progress
+  info: "UNTESTED (no unit converted yet): try at your own risk. Same ZTU firmware and OTA path as the converted ZDMS16-2 units. Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_TUYA_TS110E_3MPWQZUU:

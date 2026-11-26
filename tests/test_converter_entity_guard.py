@@ -149,7 +149,7 @@ def test_zdms16_2_entities_are_as_deployed():
     Assistant (mutations that passed every test before: min_level renamed,
     switch_type or mcu_version removed)."""
     blocks = zdms16_2_definitions()
-    assert len(blocks) == 3  # _TZE284_jtbgusdc, _TZE204_jtbgusdc and _TZE204_o9gyszw2
+    assert len(blocks) == 5  # _TZE284/_TZE204_jtbgusdc, _TZE204_o9gyszw2, _TZE204/_TZE284_fjms2pi9
     for block in blocks:
         assert [summary(e) for e in extend_entries(block)] == ZDMS16_2_EXTENDS
 
@@ -216,6 +216,31 @@ def test_ts110e_entities_are_as_deployed():
     assert [summary(e) for e in extend_entries(blocks[0])] == TS110E_EXTENDS
 
 
+# The ZDMS16-1 (DM1): the ZDMS16-2's extends for one channel named dimmer (the generator's
+# name for a single dimmer). The stock ZDMS16-1 definition names no endpoint, so Home
+# Assistant's entity ids change at the conversion (light.<name> -> light.<name>_dimmer).
+ZDMS16_1_EXTENDS = [
+    e.replace("l1=1, l2=2", "dimmer=1").replace("(l1, l2)", "(dimmer)").replace("l1", "dimmer")
+    for e in ZDMS16_2_EXTENDS
+    if "l2" not in e or "l1, l2" in e or "l1=1, l2=2" in e
+]
+
+
+def zdms16_1_definitions() -> list[str]:
+    return [d for d in definitions() if model_of(d) == "ZDMS16-1"]
+
+
+def test_zdms16_1_entities_are_one_channel_of_the_zdms16_2():
+    blocks = zdms16_1_definitions()
+    assert len(blocks) == 6
+    assert len(ZDMS16_1_EXTENDS) == len(ZDMS16_2_EXTENDS) - 27   # 27 entries per channel
+    assert not any("l1" in e or "l2" in e for e in ZDMS16_1_EXTENDS)
+    for block in blocks:
+        assert [summary(e) for e in extend_entries(block)] == ZDMS16_1_EXTENDS
+    first, *others = blocks
+    assert all(d == first for d in others)
+
+
 def test_both_zdms16_2_definitions_are_identical():
     """Zigbee2MQTT uses the last definition of a model; the tests read the first (all three
     ZDMS16-2 boards make the same one)."""
@@ -264,11 +289,11 @@ console.log(JSON.stringify({
     od21: dynamic(defs[0], ver("2.1.14 own")).filter(([n]) => n === "action"),
 }));
 """))
-    assert out["models"] == [["TS0601-ZDMS16-2"]] * 3
+    assert out["models"] == [["TS0601-ZDMS16-2"]] * 5
     stock = [["power_on_behavior", None, ["off", "on", "previous"]], ["mcu_firmware", None, None],
              ["nwk_command_security", None, ["unsecured", "secured", "repaired_at_start",
                                              "repaired_at_join", "tc_link_key_stale"]]]
-    assert out["stock"] == [stock] * 3
+    assert out["stock"] == [stock] * 5
     assert out["od21"] == [["action", None, [f"{k}_{n}" for n in ("l1", "l2")
                                              for k in ("single", "double", "triple", "hold", "release")]]]
 

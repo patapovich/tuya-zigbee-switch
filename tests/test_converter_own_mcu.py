@@ -258,7 +258,7 @@ const firmware = (model) => definitions.filter((d) => d.model === model && d.zig
 const version = (model) => definitions.filter((d) => d.model === model && d.zigbeeModel)
     .map((d) => h.fakeExtends(d).filter((x) => x.args?.name === "mcu_version").map((x) => [x.args, x.toZigbee]));
 console.log(JSON.stringify({
-    firmware: ["ZDMS16-2", "SFL02-Z-2", "TS0601_switch_8"].map(firmware),
+    firmware: ["ZDMS16-2", "ZDMS16-1", "SFL02-Z-2", "TS0601_switch_8"].map(firmware),
     version: version("ZDMS16-2"),
 }));
 """))
@@ -266,12 +266,12 @@ console.log(JSON.stringify({
               "category": "diagnostic",
               "description": "Firmware of the secondary MCU (the chip that drives the outputs): Open Dimmer or the stock Tuya "
                              "firmware; while not Open Dimmer, also an Open Dimmer install that waits for a power cycle, runs or failed"}
-    assert out["firmware"] == [[[expose]] * 3, [[]], [[]]]
+    assert out["firmware"] == [[[expose]] * 5, [[expose]] * 6, [[]], [[]]]
     text_args = {"name": "mcu_version", "access": "STATE_GET", "cluster": "genBasic",   # device level
                  "attribute": {"ID": 0xFF12, "type": 0x42},
                  "description": "Firmware version of the secondary MCU (the chip that drives the outputs)",
                  "entityCategory": "diagnostic"}
-    assert out["version"] == [[[text_args, [{"key": ["mcu_version"]}]]]] * 3
+    assert out["version"] == [[[text_args, [{"key": ["mcu_version"]}]]]] * 5
 
 
 def test_no_user_visible_text_says_own():

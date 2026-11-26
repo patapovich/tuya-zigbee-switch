@@ -61,7 +61,7 @@ def test_other_boards_keep_their_settings_on_the_first_endpoint():
     """Only dimmer boards moved (ZDMS16-2, TS110E): every other board's device_config stays on
     its first endpoint."""
     out = json.loads(run_node("""
-console.log(JSON.stringify(definitions.filter((d) => !["ZDMS16-2", "TS110E_2gang_2"].includes(d.model)).map((d) => {
+console.log(JSON.stringify(definitions.filter((d) => !["ZDMS16-2", "ZDMS16-1", "TS110E_2gang_2"].includes(d.model)).map((d) => {
     const ext = h.fakeExtends(d);
     const first = Object.keys(ext.find((x) => x.fake === "deviceEndpoints").args.endpoints)[0];
     return [first, ext.find((x) => x.args?.name === "device_config")?.args.endpointName];
@@ -202,8 +202,9 @@ def test_the_device_db_times_are_in_ms_shown_in_seconds():
     units = {name: unit for name, unit in found}
     assert units == {"fade_on_time": "s", "fade_off_time": "s", "hold_time": "s",
                      "fade_off_slow_zone": "%", "hold_slow_zone": "%"}
-    # ZDMS16-2: 3 definitions, 2 channels, 3 times; TS110E: 1 definition, 2 channels, 3 times
-    assert js.count("divisor: 1000,") == 3 * 2 * 3 + 2 * 3
+    # 5 ZDMS16-2 definitions x 2 channels and 6 ZDMS16-1 definitions x 1 channel, 3 times each;
+    # TS110E: 1 definition, 2 channels, 3 times
+    assert js.count("divisor: 1000,") == (5 * 2 + 6 * 1) * 3 + 2 * 3
 
 
 def test_the_custom_curve_is_17_numbers_written_as_little_endian_u16():

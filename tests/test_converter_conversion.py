@@ -18,11 +18,13 @@ console.log(JSON.stringify(stock.map((d) => ({vendor: d.vendor, ota: d.ota, fing
 """))
     assert out == [{
         "vendor": "AVATTO", "ota": True, "zigbeeModel": None,
-        # the three ZDMS16-2 boards (device_db stock_manufacturer_name); not the other dimmers
+        # the five ZDMS16-2 boards (device_db stock_manufacturer_name); not the other dimmers
         # the stock definition matches
         "fingerprint": [{"modelID": "TS0601", "manufacturerName": "_TZE284_jtbgusdc"},
                         {"modelID": "TS0601", "manufacturerName": "_TZE204_jtbgusdc"},
-                        {"modelID": "TS0601", "manufacturerName": "_TZE204_o9gyszw2"}],
+                        {"modelID": "TS0601", "manufacturerName": "_TZE204_o9gyszw2"},
+                        {"modelID": "TS0601", "manufacturerName": "_TZE204_fjms2pi9"},
+                        {"modelID": "TS0601", "manufacturerName": "_TZE284_fjms2pi9"}],
         # everything else as the stock definition has it
         "exposes": ["stock exposes"], "fromZigbee": ["stock fz"],
     }]
@@ -40,6 +42,27 @@ console.log(JSON.stringify(stock.map((d) => ({vendor: d.vendor, ota: d.ota, fing
         "fingerprint": [{"modelID": "TS110E", "manufacturerName": "_TZ3210_3mpwqzuu"}],
         "exposes": ["stock exposes"],
     }]
+
+
+def test_the_stock_zdms16_1_gets_ota_for_its_own_names_only():
+    """The 1-channel module (untested boards): its stock definition gets OTA for the six
+    ZDMS16-1 names of device_db, never for a ZDMS16-2 name or the US wall dimmer
+    (_TZE204_tgdnh7pw) that zigbee-herdsman-converters lists under the same model; the
+    ZDMS16-2 names keep their own definition (the 2-channel image)."""
+    out = json.loads(run_node("""
+const stock1 = definitions.filter((d) => d.model === "ZDMS16-1" && d.description === "Zigbee Module 1 channel Dimmer");
+const stock2 = definitions.filter((d) => d.model === "ZDMS16-2" && d.description === "Zigbee Module 2 channels Dimmer");
+console.log(JSON.stringify({
+    one: stock1.map((d) => ({vendor: d.vendor, ota: d.ota, zigbeeModel: d.zigbeeModel ?? null,
+        names: d.fingerprint.map((f) => [f.modelID, f.manufacturerName]), exposes: d.exposes})),
+    two: stock2.flatMap((d) => d.fingerprint.map((f) => f.manufacturerName)),
+}));
+"""))
+    names = ["_TZE284_nqqylykc", "_TZE204_2cyb66xl", "_TZE204_5cuocqty", "_TZE204_huu3td85",
+             "_TZE204_nqqylykc", "_TZE284_huu3td85"]
+    assert out["one"] == [{"vendor": "AVATTO", "ota": True, "zigbeeModel": None,
+                           "names": [["TS0601", n] for n in names], "exposes": ["stock exposes 1"]}]
+    assert not set(names) & set(out["two"])
 
 
 def test_the_converted_module_is_still_the_forks_definition():
