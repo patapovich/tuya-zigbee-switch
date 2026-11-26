@@ -94,11 +94,20 @@ def test_configure_interviews_first_when_only_the_stock_endpoints_are_known():
     """Right after the conversion Zigbee2MQTT's database can still have endpoints 1 and 242:
     configure interviews the module before it reads or binds anything, then binds endpoint 2."""
     out = json.loads(run_node(CONFIGURE_FRESH + """
-(async () => console.log(JSON.stringify(await run([2, 3, 4]))))();
+(async () => console.log(JSON.stringify(await run([2]))))();
 """))
     assert out["interview"] == [["interview", True]]
     assert out["firstInterview"] < out["firstRead"]
     assert out["binds2"] >= 1
+
+
+def test_zdms16_2_configure_does_not_interview_a_build_without_the_wall_switch_endpoints():
+    """ZDMS16-2 builds before the wall switch endpoints (3, 4) have the light endpoints 1 and 2
+    only: the guard stays on endpoint 2, so their configure does not interview every time."""
+    out = json.loads(run_node(CONFIGURE_FRESH + """
+(async () => console.log(JSON.stringify(await run([3, 4]))))();
+"""))
+    assert out["interview"] == []
 
 
 def test_zdms16_1_configure_interviews_first_when_only_the_stock_endpoints_are_known():
