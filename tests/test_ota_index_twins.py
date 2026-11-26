@@ -10,38 +10,79 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "helper_scripts" / "make_z2m_ota_index.py"
 
 
-def ota_file(path: Path) -> Path:
+def ota_file(path: Path, image_type: int = 54179, version: int = 0xFFFFFFFF) -> Path:
+    """An OTA file header: by default the -from_tuya image (stock image type, 0xFFFFFFFF)."""
     head = bytearray(64)
     head[10:12] = (4417).to_bytes(2, "little")      # manufacturer code
-    head[12:14] = (54179).to_bytes(2, "little")     # image type
-    head[14:18] = (0xFFFFFFFF).to_bytes(4, "little")
+    head[12:14] = image_type.to_bytes(2, "little")
+    head[14:18] = version.to_bytes(4, "little")
     head[20:52] = b"x" * 32
     path.write_bytes(bytes(head))
     return path
 
 
-def index_names(tmp_path: Path, board: str, db_file: Path) -> list[str]:
+def index_entries(tmp_path: Path, board: str, db_file: Path, **header) -> list[dict]:
     index = tmp_path / f"index-{board}.json"
-    subprocess.run([sys.executable, str(SCRIPT), "--db_file", str(db_file), str(ota_file(tmp_path / "a.zigbee")),
+    index.unlink(missing_ok=True)
+    subprocess.run([sys.executable, str(SCRIPT), "--db_file", str(db_file), str(ota_file(tmp_path / "a.zigbee", **header)),
                     str(index), "--board", board, "--base-url", "https://example.invalid"], check=True)
-    (entry,) = json.loads(index.read_text())
+    return json.loads(index.read_text())
+
+
+def index_names(tmp_path: Path, board: str, db_file: Path) -> list[str]:
+    (entry,) = index_entries(tmp_path, board, db_file)
     return entry["manufacturerName"]
 
 
-def test_the_zdms16_2_conversion_is_offered_to_all_its_stock_names(tmp_path):
-    names = index_names(tmp_path, "MODULE_AVATTO_ZDMS16_2", ROOT / "device_db.yaml")
-    assert names == ["_TZE284_jtbgusdc", "_TZE204_jtbgusdc", "_TZE204_o9gyszw2",
-                     "_TZE204_fjms2pi9", "_TZE284_fjms2pi9", "jtbgusdc"]
+DB = ROOT / "device_db.yaml"
+ZDMS16_1_NAMES = ["_TZE284_nqqylykc", "_TZE204_2cyb66xl", "_TZE204_5cuocqty", "_TZE204_huu3td85",
+                  "_TZE204_nqqylykc", "_TZE284_huu3td85"]
 
 
-def test_the_zdms16_1_image_goes_to_the_1_channel_names_only(tmp_path):
+def test_the_zdms16_2_conversion_keeps_its_entry_and_the_untested_names_get_their_own(tmp_path):
+    """The tested ZDMS16-2 names keep the entry they had (no warning, no version bound); the
+    untested fjms2pi9 names get the same file in an entry of their own, with the warning that
+    Zigbee2MQTT shows as release notes and only up to TL_common_link 1.0.14 (78)."""
+    tested, untested = index_entries(tmp_path, "MODULE_AVATTO_ZDMS16_2", DB)
+    assert tested["manufacturerName"] == ["_TZE284_jtbgusdc", "_TZE204_jtbgusdc", "_TZE204_o9gyszw2", "jtbgusdc"]
+    assert "releaseNotes" not in tested and "maxFileVersion" not in tested
+    assert untested["manufacturerName"] == ["_TZE204_fjms2pi9", "_TZE284_fjms2pi9"]
+    assert untested["maxFileVersion"] == 78 and untested["releaseNotes"].startswith("UNTESTED")
+    assert "other-boards.md" in untested["releaseNotes"]
+    assert {k: v for k, v in tested.items() if k != "manufacturerName"} == \
+        {k: v for k, v in untested.items() if k not in ("manufacturerName", "maxFileVersion", "releaseNotes")}
+
+
+def test_the_zdms16_1_conversion_goes_to_the_1_channel_names_only_with_the_warning(tmp_path):
     """DM1 and DM2 builds have other config strings: a 1-channel name never gets the
     2-channel image (a phantom second light) and a 2-channel name never the 1-channel one."""
-    one = index_names(tmp_path, "MODULE_AVATTO_ZDMS16_1", ROOT / "device_db.yaml")
-    assert one == ["_TZE284_nqqylykc", "_TZE204_2cyb66xl", "_TZE204_5cuocqty", "_TZE204_huu3td85",
-                   "_TZE204_nqqylykc", "_TZE284_huu3td85", "nqqylykc"]
-    two = index_names(tmp_path, "MODULE_AVATTO_ZDMS16_2", ROOT / "device_db.yaml")
-    assert not set(one) & set(two)
+    (one,) = index_entries(tmp_path, "MODULE_AVATTO_ZDMS16_1", DB)
+    assert one["manufacturerName"] == ZDMS16_1_NAMES
+    assert one["maxFileVersion"] == 78 and one["releaseNotes"].startswith("UNTESTED")
+    two = [n for e in index_entries(tmp_path, "MODULE_AVATTO_ZDMS16_2", DB) for n in e["manufacturerName"]]
+    assert not set(one["manufacturerName"]) & set(two)
+
+
+def test_updates_of_converted_modules_keep_one_entry_without_a_warning(tmp_path):
+    """The normal and forced images (the board's own image type) are not the conversion: one
+    entry, every name, the custom name the converted module reports included."""
+    (entry,) = index_entries(tmp_path, "MODULE_AVATTO_ZDMS16_1", DB, image_type=47123, version=0x1103310C)
+    assert entry["manufacturerName"] == ZDMS16_1_NAMES + ["nqqylykc"]
+    assert "releaseNotes" not in entry and "maxFileVersion" not in entry
+    (forced,) = index_entries(tmp_path, "MODULE_AVATTO_ZDMS16_1", DB, image_type=47123)
+    assert "releaseNotes" not in forced
+
+
+def test_untested_needs_a_stock_max_file_version(tmp_path):
+    import yaml, jsonschema
+    db = yaml.safe_load(DB.read_text())
+    board = dict(db["MODULE_AVATTO_ZDMS16_1"], build="yes")
+    schema = json.loads((ROOT / "device_db.schema.json").read_text())
+    jsonschema.validate({"X": board}, schema)
+    del board["stock_max_file_version"]
+    import pytest
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"X": board}, schema)
 
 
 def test_a_board_without_a_twin_keeps_its_own_names(tmp_path):

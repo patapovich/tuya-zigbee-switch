@@ -536,9 +536,13 @@ MODULE_AVATTO_ZDMS16_1:
   stock_manufacturer_id: 4417
   stock_image_type: 54179
   firmware_image_type: 47123
+  # No unit converted: the -from_tuya entry warns and goes only to stock
+  # TL_common_link up to 1.0.14 (file version 78; 74 = 1.0.10).
+  untested: true
+  stock_max_file_version: 78
   build: yes
   status: in_progress
-  info: "UNTESTED (no unit converted yet): try at your own risk. Same ZTU firmware and OTA path as the converted ZDMS16-2 units; the dimming MCU of the 1-channel board is not confirmed. Reconfigure the device in Z2M after the update from stock"
+  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_AVATTO_ZDMS16_1_2CYB66XL:
@@ -580,9 +584,13 @@ MODULE_AVATTO_ZDMS16_1_2CYB66XL:
   stock_manufacturer_id: 4417
   stock_image_type: 54179
   firmware_image_type: 47124
+  # No unit converted: the -from_tuya entry warns and goes only to stock
+  # TL_common_link up to 1.0.14 (file version 78; 74 = 1.0.10).
+  untested: true
+  stock_max_file_version: 78
   build: yes
   status: in_progress
-  info: "UNTESTED (no unit converted yet): try at your own risk. Same ZTU firmware and OTA path as the converted ZDMS16-2 units; the dimming MCU of the 1-channel board is not confirmed. Reconfigure the device in Z2M after the update from stock"
+  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_AVATTO_ZDMS16_1_5CUOCQTY:
@@ -624,9 +632,13 @@ MODULE_AVATTO_ZDMS16_1_5CUOCQTY:
   stock_manufacturer_id: 4417
   stock_image_type: 54179
   firmware_image_type: 47125
+  # No unit converted: the -from_tuya entry warns and goes only to stock
+  # TL_common_link up to 1.0.14 (file version 78; 74 = 1.0.10).
+  untested: true
+  stock_max_file_version: 78
   build: yes
   status: in_progress
-  info: "UNTESTED (no unit converted yet): try at your own risk. Same ZTU firmware and OTA path as the converted ZDMS16-2 units; the dimming MCU of the 1-channel board is not confirmed. Reconfigure the device in Z2M after the update from stock"
+  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_AVATTO_ZDMS16_1_HUU3TD85:
@@ -668,9 +680,13 @@ MODULE_AVATTO_ZDMS16_1_HUU3TD85:
   stock_manufacturer_id: 4417
   stock_image_type: 54179
   firmware_image_type: 47126
+  # No unit converted: the -from_tuya entry warns and goes only to stock
+  # TL_common_link up to 1.0.14 (file version 78; 74 = 1.0.10).
+  untested: true
+  stock_max_file_version: 78
   build: yes
   status: in_progress
-  info: "UNTESTED (no unit converted yet): try at your own risk. Same ZTU firmware and OTA path as the converted ZDMS16-2 units; the dimming MCU of the 1-channel board is not confirmed. Reconfigure the device in Z2M after the update from stock"
+  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_AVATTO_ZDMS16_1_TZE204:
@@ -712,9 +728,13 @@ MODULE_AVATTO_ZDMS16_1_TZE204:
   stock_manufacturer_id: 4417
   stock_image_type: 54179
   firmware_image_type: 47127
+  # No unit converted: the -from_tuya entry warns and goes only to stock
+  # TL_common_link up to 1.0.14 (file version 78; 74 = 1.0.10).
+  untested: true
+  stock_max_file_version: 78
   build: yes
   status: in_progress
-  info: "UNTESTED (no unit converted yet): try at your own risk. Same ZTU firmware and OTA path as the converted ZDMS16-2 units; the dimming MCU of the 1-channel board is not confirmed. Reconfigure the device in Z2M after the update from stock"
+  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_AVATTO_ZDMS16_1_TZE284_HUU3TD85:
@@ -756,9 +776,13 @@ MODULE_AVATTO_ZDMS16_1_TZE284_HUU3TD85:
   stock_manufacturer_id: 4417
   stock_image_type: 54179
   firmware_image_type: 47128
+  # No unit converted: the -from_tuya entry warns and goes only to stock
+  # TL_common_link up to 1.0.14 (file version 78; 74 = 1.0.10).
+  untested: true
+  stock_max_file_version: 78
   build: yes
   status: in_progress
-  info: "UNTESTED (no unit converted yet): try at your own risk. Same ZTU firmware and OTA path as the converted ZDMS16-2 units; the dimming MCU of the 1-channel board is not confirmed. Reconfigure the device in Z2M after the update from stock"
+  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_AVATTO_ZDMS16_2:
@@ -995,9 +1019,13 @@ MODULE_AVATTO_ZDMS16_2_FJMS2PI9:
   stock_manufacturer_id: 4417
   stock_image_type: 54179
   firmware_image_type: 47129
+  # No unit converted: the -from_tuya entry warns and goes only to stock
+  # TL_common_link up to 1.0.14 (file version 78; 74 = 1.0.10).
+  untested: true
+  stock_max_file_version: 78
   build: yes
   status: in_progress
-  info: "UNTESTED (no unit converted yet): try at your own risk. Same ZTU firmware and OTA path as the converted ZDMS16-2 units. Reconfigure the device in Z2M after the update from stock"
+  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same board and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first). Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_AVATTO_ZDMS16_2_TZE284_FJMS2PI9:
@@ -1050,9 +1078,13 @@ MODULE_AVATTO_ZDMS16_2_TZE284_FJMS2PI9:
   stock_manufacturer_id: 4417
   stock_image_type: 54179
   firmware_image_type: 47130
+  # No unit converted: the -from_tuya entry warns and goes only to stock
+  # TL_common_link up to 1.0.14 (file version 78; 74 = 1.0.10).
+  untested: true
+  stock_max_file_version: 78
   build: yes
   status: in_progress
-  info: "UNTESTED (no unit converted yet): try at your own risk. Same ZTU firmware and OTA path as the converted ZDMS16-2 units. Reconfigure the device in Z2M after the update from stock"
+  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same board and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first). Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_TUYA_TS110E_3MPWQZUU:

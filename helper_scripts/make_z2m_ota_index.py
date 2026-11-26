@@ -77,6 +77,38 @@ BOARD_TO_MANUFACTURER_NAMES = {
 }
 
 
+# The -from_tuya entry of untested boards (device_db untested: true): its own entry for their
+# stock names, with this warning (Zigbee2MQTT shows it as the update's release notes) and only
+# for a stock file version up to the boards' stock_max_file_version.
+UNTESTED_RELEASE_NOTES = (
+    "UNTESTED on this Tuya name: no unit has been converted yet. The conversion is one-way "
+    "(no OTA way back to the stock firmware). Read first: "
+    "https://github.com/patapovich/open-dimmer/blob/main/docs/other-boards.md"
+)
+
+
+def from_tuya_entries(entry: dict, board: str, db: dict) -> list[dict]:
+    """The index entries of a board's -from_tuya image: the stock names of the tested boards in
+    one entry as before, those of the untested boards (same config_str) in one of their own with
+    UNTESTED_RELEASE_NOTES and maxFileVersion."""
+    device = db[board]
+    same = [(name, other) for name, other in db.items()
+            if isinstance(other, dict) and other.get("config_str") == device["config_str"]
+            and other.get("stock_manufacturer_name")]
+    untested = [other for _, other in same if other.get("untested")]
+    if not untested:
+        return [entry]
+    out = []
+    risky = {o["stock_manufacturer_name"] for o in untested}
+    if any(not o.get("untested") for _, o in same):  # tested names keep the entry they had
+        out.append({**entry, "manufacturerName": [n for n in entry["manufacturerName"] if n not in risky]})
+    out.append({**entry,
+                "manufacturerName": [n for n in entry["manufacturerName"] if n in risky],
+                "maxFileVersion": min(o["stock_max_file_version"] for o in untested),
+                "releaseNotes": UNTESTED_RELEASE_NOTES})
+    return out
+
+
 def make_ota_index_entry(file: Path, base_url: str, manufacturer_names: list[str] | None) -> dict[str, str | int]:
     data = file.read_bytes()
     res = {
@@ -253,20 +285,27 @@ if __name__ == "__main__":
         base_url=args.base_url,
         manufacturer_names=manufacturer_names,
     )
+    entries = [entry]
+    # The -from_tuya image: the stock image type with version 0xFFFFFFFF
+    if (device and entry["fileVersion"] == 0xFFFFFFFF
+            and entry["imageType"] == device.get("stock_image_type")
+            and entry["imageType"] != device.get("firmware_image_type")):
+        entries = from_tuya_entries(entry, args.board, db)
     index_file = Path(args.index_file)
     if index_file.exists():
         index_data = json.loads(index_file.read_text())
     else:
         index_data = []
-    index_data = [
-        it for it in index_data if
-        (
-            it.get("manufacturerName") != entry.get("manufacturerName")
-            or it["manufacturerCode"] != entry["manufacturerCode"]    
-            or it["imageType"] != entry["imageType"]
-        ) 
-    ]
-    index_data.append(entry)
+    for entry in entries:
+        index_data = [
+            it for it in index_data if
+            (
+                it.get("manufacturerName") != entry.get("manufacturerName")
+                or it["manufacturerCode"] != entry["manufacturerCode"]
+                or it["imageType"] != entry["imageType"]
+            )
+        ]
+    index_data.extend(entries)
     index_file.write_text(json.dumps(
         index_data,
         indent=2,

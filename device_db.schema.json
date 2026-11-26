@@ -185,6 +185,15 @@
           "uniqueItems": true,
           "description": "flash_map 1M boards: the image types of the board's earlier 512 KB-map builds, the header types of the transition files (board.mk TRANSITION=1), the first one -to1m, every other -to1m-<type>"
         },
+        "untested": {
+          "type": "boolean",
+          "description": "No unit of this stock name has been converted yet. The OTA index offers its -from_tuya image in an entry of its own, with a warning (releaseNotes) and only up to stock_max_file_version"
+        },
+        "stock_max_file_version": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The newest stock file version (the version the stock OTA client reports) known for this board; an untested board's -from_tuya entry is offered only up to it"
+        },
         "build": {
           "type": "string",
           "enum": ["yes", "no"],
@@ -306,6 +315,7 @@
         "threads",
         "store"
       ],
+      "dependencies": {"untested": ["stock_max_file_version"]},
       "additionalProperties": false
     }
   },
