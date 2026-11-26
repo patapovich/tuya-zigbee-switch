@@ -78,8 +78,8 @@ BOARD_TO_MANUFACTURER_NAMES = {
 
 
 # The -from_tuya entry of untested boards (device_db untested: true): its own entry for their
-# stock names, with this warning (Zigbee2MQTT shows it as the update's release notes) and only
-# for a stock file version up to the boards' stock_max_file_version.
+# stock names, with this warning (Zigbee2MQTT 2.8+ shows it as the update's release notes) and
+# only for a stock file version from the boards' stock_min_file_version to stock_max_file_version.
 UNTESTED_RELEASE_NOTES = (
     "UNTESTED on this Tuya name: no unit has been converted yet. The conversion is one-way "
     "(no OTA way back to the stock firmware). Read first: "
@@ -90,7 +90,7 @@ UNTESTED_RELEASE_NOTES = (
 def from_tuya_entries(entry: dict, board: str, db: dict) -> list[dict]:
     """The index entries of a board's -from_tuya image: the stock names of the tested boards in
     one entry as before, those of the untested boards (same config_str) in one of their own with
-    UNTESTED_RELEASE_NOTES and maxFileVersion."""
+    UNTESTED_RELEASE_NOTES and minFileVersion / maxFileVersion."""
     device = db[board]
     same = [(name, other) for name, other in db.items()
             if isinstance(other, dict) and other.get("config_str") == device["config_str"]
@@ -104,6 +104,7 @@ def from_tuya_entries(entry: dict, board: str, db: dict) -> list[dict]:
         out.append({**entry, "manufacturerName": [n for n in entry["manufacturerName"] if n not in risky]})
     out.append({**entry,
                 "manufacturerName": [n for n in entry["manufacturerName"] if n in risky],
+                "minFileVersion": max(o["stock_min_file_version"] for o in untested),
                 "maxFileVersion": min(o["stock_max_file_version"] for o in untested),
                 "releaseNotes": UNTESTED_RELEASE_NOTES})
     return out

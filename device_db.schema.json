@@ -187,7 +187,12 @@
         },
         "untested": {
           "type": "boolean",
-          "description": "No unit of this stock name has been converted yet. The OTA index offers its -from_tuya image in an entry of its own, with a warning (releaseNotes) and only up to stock_max_file_version"
+          "description": "No unit of this stock name has been converted yet. The OTA index offers its -from_tuya image in an entry of its own, with a warning (releaseNotes) and only for a stock file version stock_min_file_version..stock_max_file_version"
+        },
+        "stock_min_file_version": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The oldest stock file version (the version the stock OTA client reports) an untested board's -from_tuya entry is offered to"
         },
         "stock_max_file_version": {
           "type": "integer",
@@ -315,7 +320,7 @@
         "threads",
         "store"
       ],
-      "dependencies": {"untested": ["stock_max_file_version"]},
+      "dependencies": {"untested": ["stock_min_file_version", "stock_max_file_version"]},
       "additionalProperties": false
     }
   },

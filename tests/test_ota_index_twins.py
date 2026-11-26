@@ -45,12 +45,13 @@ def test_the_zdms16_2_conversion_keeps_its_entry_and_the_untested_names_get_thei
     Zigbee2MQTT shows as release notes and only up to TL_common_link 1.0.14 (78)."""
     tested, untested = index_entries(tmp_path, "MODULE_AVATTO_ZDMS16_2", DB)
     assert tested["manufacturerName"] == ["_TZE284_jtbgusdc", "_TZE204_jtbgusdc", "_TZE204_o9gyszw2", "jtbgusdc"]
-    assert "releaseNotes" not in tested and "maxFileVersion" not in tested
+    assert not {"releaseNotes", "minFileVersion", "maxFileVersion"} & set(tested)
     assert untested["manufacturerName"] == ["_TZE204_fjms2pi9", "_TZE284_fjms2pi9"]
-    assert untested["maxFileVersion"] == 78 and untested["releaseNotes"].startswith("UNTESTED")
+    assert (untested["minFileVersion"], untested["maxFileVersion"]) == (74, 78)
+    assert untested["releaseNotes"].startswith("UNTESTED")
     assert "other-boards.md" in untested["releaseNotes"]
     assert {k: v for k, v in tested.items() if k != "manufacturerName"} == \
-        {k: v for k, v in untested.items() if k not in ("manufacturerName", "maxFileVersion", "releaseNotes")}
+        {k: v for k, v in untested.items() if k not in ("manufacturerName", "minFileVersion", "maxFileVersion", "releaseNotes")}
 
 
 def test_the_zdms16_1_conversion_goes_to_the_1_channel_names_only_with_the_warning(tmp_path):
@@ -58,7 +59,7 @@ def test_the_zdms16_1_conversion_goes_to_the_1_channel_names_only_with_the_warni
     2-channel image (a phantom second light) and a 2-channel name never the 1-channel one."""
     (one,) = index_entries(tmp_path, "MODULE_AVATTO_ZDMS16_1", DB)
     assert one["manufacturerName"] == ZDMS16_1_NAMES
-    assert one["maxFileVersion"] == 78 and one["releaseNotes"].startswith("UNTESTED")
+    assert (one["minFileVersion"], one["maxFileVersion"]) == (74, 78) and one["releaseNotes"].startswith("UNTESTED")
     two = [n for e in index_entries(tmp_path, "MODULE_AVATTO_ZDMS16_2", DB) for n in e["manufacturerName"]]
     assert not set(one["manufacturerName"]) & set(two)
 
@@ -66,10 +67,10 @@ def test_the_zdms16_1_conversion_goes_to_the_1_channel_names_only_with_the_warni
 def test_updates_of_converted_modules_keep_one_entry_without_a_warning(tmp_path):
     """The normal and forced images (the board's own image type) are not the conversion: one
     entry, every name, the custom name the converted module reports included."""
-    (entry,) = index_entries(tmp_path, "MODULE_AVATTO_ZDMS16_1", DB, image_type=47123, version=0x1103310C)
+    (entry,) = index_entries(tmp_path, "MODULE_AVATTO_ZDMS16_1", DB, image_type=47131, version=0x1103310C)
     assert entry["manufacturerName"] == ZDMS16_1_NAMES + ["nqqylykc"]
     assert "releaseNotes" not in entry and "maxFileVersion" not in entry
-    (forced,) = index_entries(tmp_path, "MODULE_AVATTO_ZDMS16_1", DB, image_type=47123)
+    (forced,) = index_entries(tmp_path, "MODULE_AVATTO_ZDMS16_1", DB, image_type=47131)
     assert "releaseNotes" not in forced
 
 
@@ -79,10 +80,10 @@ def test_untested_needs_a_stock_max_file_version(tmp_path):
     board = dict(db["MODULE_AVATTO_ZDMS16_1"], build="yes")
     schema = json.loads((ROOT / "device_db.schema.json").read_text())
     jsonschema.validate({"X": board}, schema)
-    del board["stock_max_file_version"]
     import pytest
-    with pytest.raises(jsonschema.ValidationError):
-        jsonschema.validate({"X": board}, schema)
+    for key in ("stock_min_file_version", "stock_max_file_version"):
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate({"X": {k: v for k, v in board.items() if k != key}}, schema)
 
 
 def test_a_board_without_a_twin_keeps_its_own_names(tmp_path):

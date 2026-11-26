@@ -51,6 +51,7 @@ def test_all_zdms16_1_boards_build_the_same_1_channel_image():
     types = [b["firmware_image_type"] for b in DB.values() if isinstance(b, dict) and "firmware_image_type" in b]
     for name in NAMES:
         assert types.count(DB[name]["firmware_image_type"]) == 1
+        assert DB[name]["firmware_image_type"] > 47123   # 47120..47123: the ZDMS16-2 (1 MB map plan)
 
 
 def test_one_light_and_its_wall_switch(tmp_path):
