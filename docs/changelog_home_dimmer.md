@@ -390,7 +390,7 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
   [open-dimmer docs/other-boards.md](https://github.com/patapovich/open-dimmer/blob/main/docs/other-boards.md).
   - **AVATTO ZDMS16-1** (1 channel): `_TZE284_nqqylykc`, `_TZE204_nqqylykc`, `_TZE204_5cuocqty`,
     `_TZE204_huu3td85`, `_TZE284_huu3td85`, `_TZE204_2cyb66xl`. One image for all
-    (`MODULE_AVATTO_ZDMS16_1`: `DM1`, model `TS0601-ZDMS16-1`, image type 47123), with Open
+    (`MODULE_AVATTO_ZDMS16_1`: `DM1`, model `TS0601-ZDMS16-1`, image type 47131), with Open
     Dimmer carried as on the ZDMS16-2 and the channel 1 settings. The converter's stock
     ZDMS16-1 definition gets OTA for these names only, and the OTA index offers them the
     conversion. Not `_TZE204_tgdnh7pw` (a US wall dimmer with buttons that zigbee-herdsman-converters
@@ -403,17 +403,19 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
     so expect new entity ids (with `_dimmer`).
   - **AVATTO ZDMS16-2** `_TZE204_fjms2pi9` and `_TZE284_fjms2pi9`: boards of their own with the
     ZDMS16-2 config (the same image as the other ZDMS16-2 names).
-  - Untested boards (device_db `untested: true`) get the conversion in an OTA index entry of their
-    own: the warning as release notes (Zigbee2MQTT shows it; Home Assistant does not) and
-    `maxFileVersion` = their `stock_max_file_version` (78: stock `TL_common_link` up to 1.0.14), so
-    a module on a newer or unknown stock firmware is not offered it. The tested ZDMS16-2 names keep
+  - Untested boards (device_db `untested: true`, image types 47131..47138) get the conversion in
+    an OTA index entry of their own: the warning as release notes (Zigbee2MQTT 2.8 or newer shows
+    it in the update dialog; older versions only log it, Home Assistant never shows it), and
+    `minFileVersion` / `maxFileVersion` from `stock_min_file_version` / `stock_max_file_version`
+    (74..78: stock `TL_common_link` 1.0.10..1.0.14, the versions converted on ZDMS16-2 units), so a
+    module on an older or newer stock firmware is not offered it. The tested ZDMS16-2 names keep
     their entry as it was.
   - With the converter, Zigbee2MQTT and Home Assistant show this conversion as an ordinary update
     for every module of these names in the network.
-- Configure after a conversion: the re-interview check (Zigbee2MQTT may still hold the stock
-  endpoints 1 and 242) looks at the last wall-switch endpoint on dimmer-only boards (2 on the
-  ZDMS16-1, 4 on the ZDMS16-2). It looked at the last dimmer endpoint, which on a 1-channel board
-  is endpoint 1, which the stock module has too.
+- Configure after a conversion: on a dimmer-only board with one dimmer (the ZDMS16-1) the
+  re-interview check (Zigbee2MQTT may still hold the stock endpoints 1 and 242) looks at the wall
+  switch's endpoint 2. The last dimmer endpoint is endpoint 1 there, which the stock module has
+  too. Other boards keep the check on the last dimmer endpoint (2 on the ZDMS16-2).
 - CI builds the ZDMS16-1 image next to the ZDMS16-2's, and one release carries both. Every
   board's build names its files alike, so a release with the images of more than one board names
   each asset `<board>-<file name>` (e.g.
