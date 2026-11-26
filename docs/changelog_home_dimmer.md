@@ -385,6 +385,28 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
   update and its conversion from the factory firmware (`-from_tuya`) are in the build branch's
   index, and each build's files are a release `ts110e-3mpwqzuu-<build>`
   ([ts110e.md](ts110e.md#converting-from-the-stock-firmware)).
+- **UNTESTED boards, at your own risk** (no unit of these names has been converted yet). What to
+  check first:
+  [open-dimmer docs/other-boards.md](https://github.com/patapovich/open-dimmer/blob/main/docs/other-boards.md).
+  - **AVATTO ZDMS16-1** (1 channel): `_TZE284_nqqylykc`, `_TZE204_nqqylykc`, `_TZE204_5cuocqty`,
+    `_TZE204_huu3td85`, `_TZE284_huu3td85`, `_TZE204_2cyb66xl`. One image for all
+    (`MODULE_AVATTO_ZDMS16_1`: `DM1`, model `TS0601-ZDMS16-1`, image type 47123), with Open
+    Dimmer carried as on the ZDMS16-2 and the channel 1 settings. The converter's stock
+    ZDMS16-1 definition gets OTA for these names only, and the OTA index offers them the
+    conversion. Not `_TZE204_tgdnh7pw` (a US wall dimmer with buttons that zigbee-herdsman-converters
+    lists as a ZDMS16-1) and not `_TZE28C1000000_*` (another Tuya stack).
+    Why it may work: the ZTU runs Tuya's generic `TL_common_link` firmware (the stock
+    `_TZE284_jtbgusdc` ZTU app is byte for byte `TL_common_link` 1.0.14), so the 1-channel module
+    has the same stock OTA client as the converted ZDMS16-2 units. Not known: its dimming MCU.
+    Home Assistant: the stock definition names no endpoint, the converted one names it `dimmer`,
+    so expect new entity ids (with `_dimmer`).
+  - **AVATTO ZDMS16-2** `_TZE204_fjms2pi9` and `_TZE284_fjms2pi9`: boards of their own with the
+    ZDMS16-2 config (the same image as the other ZDMS16-2 names).
+- CI builds the ZDMS16-1 image next to the ZDMS16-2's, and one release carries both. Every
+  board's build names its files alike, so a release with the images of more than one board names
+  each asset `<board>-<file name>` (e.g.
+  `MODULE_AVATTO_ZDMS16_1-tlc_switch-1.1.3-<id>-from_tuya.zigbee`); the index entries point at
+  their own board's asset (matched by sha512). The release text lists the files per board.
 
 ## 1.1.3-d903f5ea (2026-11-24), carries Open Dimmer 2.2.8
 
