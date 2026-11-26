@@ -396,17 +396,30 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
     conversion. Not `_TZE204_tgdnh7pw` (a US wall dimmer with buttons that zigbee-herdsman-converters
     lists as a ZDMS16-1) and not `_TZE28C1000000_*` (another Tuya stack).
     Why it may work: the ZTU runs Tuya's generic `TL_common_link` firmware (the stock
-    `_TZE284_jtbgusdc` ZTU app is byte for byte `TL_common_link` 1.0.14), so the 1-channel module
-    has the same stock OTA client as the converted ZDMS16-2 units. Not known: its dimming MCU.
+    `_TZE284_jtbgusdc` ZTU app is byte for byte `TL_common_link` 1.0.14), so a ZDMS16-1 on
+    `appVersion` 74 / 78 (seen for `nqqylykc` and `5cuocqty`) very likely has the same stock OTA
+    client as the converted ZDMS16-2 units. Not known: its dimming MCU.
     Home Assistant: the stock definition names no endpoint, the converted one names it `dimmer`,
     so expect new entity ids (with `_dimmer`).
   - **AVATTO ZDMS16-2** `_TZE204_fjms2pi9` and `_TZE284_fjms2pi9`: boards of their own with the
     ZDMS16-2 config (the same image as the other ZDMS16-2 names).
+  - Untested boards (device_db `untested: true`) get the conversion in an OTA index entry of their
+    own: the warning as release notes (Zigbee2MQTT shows it; Home Assistant does not) and
+    `maxFileVersion` = their `stock_max_file_version` (78: stock `TL_common_link` up to 1.0.14), so
+    a module on a newer or unknown stock firmware is not offered it. The tested ZDMS16-2 names keep
+    their entry as it was.
+  - With the converter, Zigbee2MQTT and Home Assistant show this conversion as an ordinary update
+    for every module of these names in the network.
+- Configure after a conversion: the re-interview check (Zigbee2MQTT may still hold the stock
+  endpoints 1 and 242) looks at the last wall-switch endpoint on dimmer-only boards (2 on the
+  ZDMS16-1, 4 on the ZDMS16-2). It looked at the last dimmer endpoint, which on a 1-channel board
+  is endpoint 1, which the stock module has too.
 - CI builds the ZDMS16-1 image next to the ZDMS16-2's, and one release carries both. Every
   board's build names its files alike, so a release with the images of more than one board names
   each asset `<board>-<file name>` (e.g.
   `MODULE_AVATTO_ZDMS16_1-tlc_switch-1.1.3-<id>-from_tuya.zigbee`); the index entries point at
-  their own board's asset (matched by sha512). The release text lists the files per board.
+  their own board's asset (matched by sha512). The release text lists the files per board. A
+  `--board-label` of a board without images stops the publish (a build that missed a board).
 
 ## 1.1.3-d903f5ea (2026-11-24), carries Open Dimmer 2.2.8
 
