@@ -12,9 +12,12 @@ change: the index files stay where they are (users' Zigbee2MQTT settings name th
 Steps; each can be run again, nothing is overwritten:
 1. the entries of the index files whose image is a raw link into this repo's bin/ (entries of
    other repos are left alone), each matched to its file in this checkout by name and sha512;
-   with --bin-dir only those of one board's directory (every board names its files
-   tlc_switch-<build>[-to1m[-<type>]][-from_tuya|-forced].zigbee: run once per board, each with
-   its own --tag-prefix);
+   with --bin-dir only those of that board's directory (every board names its files
+   tlc_switch-<build>[-to1m[-<type>]][-from_tuya|-forced].zigbee: one run per release, each
+   with its own --tag-prefix). A --bin-dir per board puts the images of more than one board
+   into one release: each asset is then named <board>-<file name>
+   (e.g. MODULE_AVATTO_ZDMS16_1-tlc_switch-1.2.0-12345678-from_tuya.zigbee); a release of one
+   board keeps the plain file names;
 2. one release per build, tag <prefix>-<build> at the commit the raw links pin (else --commit);
 3. the files the release lacks are uploaded, then every asset's size and sha256 digest is
    checked against the file (GitHub's digest, so the check downloads nothing and counts nothing);
@@ -73,6 +76,7 @@ import json
 import re
 import subprocess
 import sys
+import shutil
 import tempfile
 import time
 from dataclasses import dataclass
@@ -122,15 +126,23 @@ class Entry:
     sha512: str
     file: Path
     pinned: str | None  # the commit a frozen raw link names
+    asset: str = ""  # the release asset's name: the file name, or <board>-<file name>
+    released: bool = False  # the url is already a release link of this repo (a run again)
 
 
 def repo_of(m: re.Match) -> str:
     return f"{m['o1'] or m['o2']}/{m['r1'] or m['r2']}"
 
 
-def under(rel: str, bin_dir: str | None) -> bool:
-    """rel (a path in the checkout) is in bin_dir (None: anywhere)."""
-    return bin_dir is None or rel.startswith(bin_dir.strip("/") + "/")
+def dirs_of(bin_dir: str | list[str] | None) -> list[str]:
+    """The --bin-dir values as a list (none: empty)."""
+    return [bin_dir] if isinstance(bin_dir, str) else list(bin_dir or [])
+
+
+def under(rel: str, bin_dir: str | list[str] | None) -> bool:
+    """rel (a path in the checkout) is in one of the bin_dir directories (none: anywhere)."""
+    dirs = dirs_of(bin_dir)
+    return not dirs or any(rel.startswith(d.strip("/") + "/") for d in dirs)
 
 
 def pinned_keys(pinned_files: list[Path]) -> tuple[set[tuple[str, str]], list[str]]:
@@ -157,13 +169,14 @@ def linked_tags(urls: list[str], repo: str) -> set[str]:
 
 
 def collect(index_files: list[Path], repo: str, root: Path, tag_prefix: str,
-            bin_dir: str | None = None,
+            bin_dir: str | list[str] | None = None,
             leave: set[tuple[str, str]] = frozenset()) -> list[Entry]:
-    """The entries to publish: raw links into this repo (into bin_dir only, when given), or
-    (run again) its release links of this prefix, their file looked for in bin_dir. The entries
-    to leave (fileName, sha512: the pinned ones) are an earlier build's: left alone."""
+    """The entries to publish: raw links into this repo (into the bin_dir directories only, when
+    given), or (run again) its release links of this prefix, their file looked for in bin_dir
+    (a <board>-<file name> asset: in that board's folder). The entries to leave (fileName,
+    sha512: the pinned ones) are an earlier build's: left alone."""
     ours = f"https://github.com/{repo}/releases/download/{tag_prefix}-"
-    where = bin_dir.strip("/") if bin_dir else "bin"
+    where = [d.strip("/") for d in dirs_of(bin_dir)] or ["bin"]
     entries = []
     for index in index_files:
         for meta in json.loads(index.read_text()):
@@ -180,14 +193,39 @@ def collect(index_files: list[Path], repo: str, root: Path, tag_prefix: str,
                 pinned, rel = None, None
             else:
                 continue
-            files = [root / rel] if rel else sorted(root.glob(f"{where}/**/{name}"))
+            asset = url.rsplit("/", 1)[1] if rel is None else name
+            found = sorted(f for w in where for f in root.glob(f"{w}/**/{name}"))
+            if rel:
+                files = [root / rel]
+            elif asset == name:
+                files = found
+            elif asset.endswith("-" + name):  # <board>-<file name>: that board's file
+                files = [f for f in found if f.parent.name == asset[:-len(name) - 1]]
+            else:
+                raise SystemExit(f"{index}: release asset {asset} is not the file {name}")
             files = [f for f in files if f.is_file()]
             if len(files) != 1 or files[0].name != name:
-                raise SystemExit(f"{index}: no single file {name} in {root / where}")
+                raise SystemExit(f"{index}: no single file {name} in "
+                                 + ", ".join(str(root / w) for w in where))
             if hashlib.sha512(files[0].read_bytes()).hexdigest() != meta["sha512"]:
                 raise SystemExit(f"{index}: {files[0]} does not match the sha512 of {name}")
-            entries.append(Entry(index, name, meta["sha512"], files[0], pinned))
+            entries.append(Entry(index, name, meta["sha512"], files[0], pinned, asset, rel is None))
     return entries
+
+
+def name_assets(entries: list[Entry]) -> list[tuple[str, Path]]:
+    """(asset name, file) of every image, one per asset. Images of more than one board get
+    <board>-<file name> (the board's bin/ folder): their files all share the name of the build.
+    Links already moved to a release keep the asset they name."""
+    boards = {e.file.parent.name for e in entries}
+    for e in entries:
+        if len(boards) > 1 and not e.released:
+            e.asset = f"{e.file.parent.name}-{e.name}"
+    assets: dict[str, Path] = {}
+    for e in entries:
+        if assets.setdefault(e.asset, e.file) != e.file:
+            raise SystemExit(f"two different files for the release asset {e.asset}")
+    return sorted(assets.items())
 
 
 def build_of(entries: list[Entry]) -> str:
@@ -234,7 +272,10 @@ def to_prune(releases: list[dict], tag_prefix: str, keep: int, current: str,
 
 
 def notes(build: str, name: str, carries: str | None, files: list[str], changes: list[str],
-          index_url: str | None, links: list[str]) -> str:
+          index_url: str | None, links: list[str],
+          boards: dict[str, list[str]] | None = None, labels: dict[str, str] | None = None) -> str:
+    """The release text. With `boards` (board -> its asset names; more than one board) the
+    files are listed per board, under the board's label (--board-label) or its name."""
     what = f"Module firmware build {build} for the {name}"
     what += f", carrying Open Dimmer {carries} for its dimming MCU." if carries else "."
     out = [what, ""]
@@ -246,8 +287,19 @@ def notes(build: str, name: str, carries: str | None, files: list[str], changes:
     if index_url:
         out += ["Zigbee2MQTT downloads these files through the OTA index", f"<{index_url}>,",
                 "so there is no need to download them by hand.", ""]
-    for f in sorted(files, key=lambda f: (FILE.match(f)["kind"] or "", f)):
-        out.append(f"- `{f}`: {kind_text(FILE.match(f)['kind'])}")
+        if boards:
+            out += ["It offers each board's files only to that board's Tuya manufacturer names.", ""]
+
+    def listing(names: list[str]) -> list[str]:
+        return [f"- `{f}`: {kind_text(FILE.match(f)['kind'])}"
+                for f in sorted(names, key=lambda f: (FILE.match(f)["kind"] or "", f))]
+
+    if boards:
+        for board, names in sorted(boards.items()):
+            out += [f"{(labels or {}).get(board, board)}:", ""] + listing(names) + [""]
+        out.pop()
+    else:
+        out += listing(files)
     if changes:
         out += ["", "Changes in this build:", ""] + changes
     if links:
@@ -337,21 +389,21 @@ class GitHub:
         self._gh("release", "delete", tag, "--repo", self.repo, "--yes", write=True)
 
 
-def check_assets(release: dict, files: list[Path]) -> list[str]:
-    """What is wrong with the release's copies of the files (empty: all match)."""
+def check_assets(release: dict, files: list[tuple[str, Path]]) -> list[str]:
+    """What is wrong with the release's copies (asset name, file) of the files (empty: all match)."""
     assets = {a["name"]: a for a in release.get("assets", [])}
     bad = []
-    for f in files:
-        a = assets.get(f.name)
+    for name, f in files:
+        a = assets.get(name)
         data = f.read_bytes()
         if a is None:
-            bad.append(f"{f.name}: missing")
+            bad.append(f"{name}: missing")
         elif a.get("state", "uploaded") != "uploaded" or a["size"] != len(data):
-            bad.append(f"{f.name}: size {a['size']} ({a.get('state')}), file {len(data)}")
+            bad.append(f"{name}: size {a['size']} ({a.get('state')}), file {len(data)}")
         elif not a.get("digest"):
-            bad.append(f"{f.name}: no digest yet")
+            bad.append(f"{name}: no digest yet")
         elif a["digest"] != "sha256:" + hashlib.sha256(data).hexdigest():
-            bad.append(f"{f.name}: digest {a['digest']} differs from the file")
+            bad.append(f"{name}: digest {a['digest']} differs from the file")
     return bad
 
 
@@ -365,10 +417,14 @@ def main(argv: list[str], gh: GitHub | None = None, root: Path = Path(".")) -> i
     ap.add_argument("--keep", type=int, help="prune undownloaded releases beyond the N newest")
     ap.add_argument("--index-url", help="the index users point Zigbee2MQTT at, for the text")
     ap.add_argument("--link", action="append", default=[], help="extra line for the text")
+    ap.add_argument("--board-label", action="append", default=[], metavar="BOARD=TEXT",
+                    help="the heading of a board's files in the text (releases of more than one board)")
     ap.add_argument("--changelog", type=Path, default=Path("docs/changelog_home_dimmer.md"))
     ap.add_argument("--carried-image", default="src/zigbee/secondary_mcu_image.c",
                     help="the MCU image the firmware carries, for the text (\"\": none, e.g. the TS110E)")
-    ap.add_argument("--bin-dir", help="only the images of this board's directory, e.g. "
+    ap.add_argument("--bin-dir", action="append",
+                    help="only the images of this board's directory (given once per board of the "
+                         "release: more than one board's images get <board>-<file name> assets), e.g. "
                                       "bin/router/MODULE_TUYA_TS110E_3MPWQZUU")
     ap.add_argument("--pinned", action="append", default=[], type=Path,
                     help="a pinned entry file (zigbee2mqtt/ota/pinned_router.json): its entries in "
@@ -384,9 +440,16 @@ def main(argv: list[str], gh: GitHub | None = None, root: Path = Path(".")) -> i
         return 0
     build = build_of(entries)
     tag = f"{args.tag_prefix}-{build}"
-    files = sorted({e.file for e in entries})
-    if len({f.name for f in files}) != len(files):
-        raise SystemExit("two different files of the same name")
+    if not args.bin_dir and len({e.file.parent for e in entries}) > 1:
+        # every board's files share their names: one release for more than one board only for
+        # the boards named (a --bin-dir each), never for whatever the index files happen to hold
+        raise SystemExit("two different files of the same name: the images of more than one "
+                         "board (give a --bin-dir per board of this release)")
+    files = name_assets(entries)
+    labels = dict(b.split("=", 1) for b in args.board_label)
+    boards: dict[str, list[str]] = {}
+    for asset, f in files:
+        boards.setdefault(f.parent.name, []).append(asset)
 
     # the commit the raw links pin; links already moved to the release (a run again) keep its tag
     pinned, have = pinned_of(entries), gh.tag_commit(tag)
@@ -396,23 +459,35 @@ def main(argv: list[str], gh: GitHub | None = None, root: Path = Path(".")) -> i
     if not target:
         raise SystemExit("the links pin no commit: give --commit")
     release = gh.release(tag)
-    if release is None:
-        carries = carries_of(root / args.carried_image if args.carried_image else None)
-        title = f"{args.name} {build}" + (f" (Open Dimmer {carries})" if carries else "")
-        if is_transition([f.name for f in files]):
-            title += ", 1 MB flash map transition"
-        body = notes(build, args.name, carries, [f.name for f in files],
-                     changes_of(root / args.changelog, build), args.index_url, args.link)
-        print(f"release {tag} at {target[:12]}: {', '.join(f.name for f in files)}")
-        gh.create(tag, target, title, body, files)
-    else:
-        names = {a["name"] for a in release.get("assets", [])}
-        missing = [f for f in files if f.name not in names]
-        if missing:
-            print(f"release {tag}: uploading {', '.join(f.name for f in missing)}")
-            gh.upload(tag, missing)
+    with tempfile.TemporaryDirectory() as staging:
+        def staged(pairs: list[tuple[str, Path]]) -> list[Path]:
+            """The files under their asset names (gh names an asset after its file)."""
+            out = []
+            for asset, f in pairs:
+                if asset != f.name:
+                    shutil.copyfile(f, Path(staging) / asset)
+                    f = Path(staging) / asset
+                out.append(f)
+            return out
+
+        if release is None:
+            carries = carries_of(root / args.carried_image if args.carried_image else None)
+            title = f"{args.name} {build}" + (f" (Open Dimmer {carries})" if carries else "")
+            if is_transition([a for a, _ in files]):
+                title += ", 1 MB flash map transition"
+            body = notes(build, args.name, carries, [a for a, _ in files],
+                         changes_of(root / args.changelog, build), args.index_url, args.link,
+                         boards if len(boards) > 1 else None, labels)
+            print(f"release {tag} at {target[:12]}: {', '.join(a for a, _ in files)}")
+            gh.create(tag, target, title, body, staged(files))
         else:
-            print(f"release {tag}: has every file")
+            names = {a["name"] for a in release.get("assets", [])}
+            missing = [(a, f) for a, f in files if a not in names]
+            if missing:
+                print(f"release {tag}: uploading {', '.join(a for a, _ in missing)}")
+                gh.upload(tag, staged(missing))
+            else:
+                print(f"release {tag}: has every file")
     if args.dry_run:
         return 0
 
@@ -427,7 +502,7 @@ def main(argv: list[str], gh: GitHub | None = None, root: Path = Path(".")) -> i
         raise SystemExit(f"release {tag} does not match the files: {'; '.join(bad)}")
     print(f"release {tag}: {len(files)} asset(s) match the files (size, sha256)")
 
-    urls = {(e.name, e.sha512): release_url(args.repo, tag, e.name) for e in entries}
+    urls = {(e.name, e.sha512): release_url(args.repo, tag, e.asset) for e in entries}
     for index in args.index_files:
         text = index.read_text()
         new = rewrite(text, urls)

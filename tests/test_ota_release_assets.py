@@ -394,3 +394,110 @@ def test_a_release_of_normal_files_is_no_transition():
     assert not ora.is_transition(NAMES + [f"tlc_switch-{BUILD}-to1m.zigbee"])
     assert ora.is_transition([f"tlc_switch-{BUILD}-to1m.zigbee", f"tlc_switch-{BUILD}-to1m-from_tuya.zigbee"])
     assert not ora.is_transition([])
+
+
+# Two boards in one release (the ZDMS16-2 and the ZDMS16-1), each named with a --bin-dir: every
+# board's files share the build's names, so the assets are named <board>-<file name>; each index
+# entry gets the link of its own board's file (matched by sha512, not by the shared name).
+BOARD_Y = "bin/router/MODULE_Y"
+BOTH = ("--bin-dir", BOARD_DIR, "--bin-dir", BOARD_Y)
+
+
+@pytest.fixture
+def two_boards(tree: Path) -> Path:
+    (tree / BOARD_Y).mkdir(parents=True)
+    f = tree / "zigbee2mqtt/ota/index_router.json"
+    router = json.loads(f.read_text())
+    for n in NAMES:
+        data = b"\x1e\xf1\xee\x0bY" + n.encode()
+        (tree / BOARD_Y / n).write_bytes(data)
+        router.append(entry(n, data, f"https://github.com/{REPO}/raw/{PIN}/{BOARD_Y}/{n}"))
+    f.write_text(json.dumps(router, indent=2))
+    return tree
+
+
+def asset_bytes(gh: FakeGitHub, name: str) -> str:
+    (a,) = [a for a in gh.releases_[TAG]["assets"] if a["name"] == name]
+    return a["digest"]
+
+
+def test_two_boards_get_board_named_assets_and_each_entry_its_own_file(two_boards):
+    gh = FakeGitHub()
+    assert run(two_boards, gh, *BOTH) == 0
+    x, y = "MODULE_X-", "MODULE_Y-"
+    assert gh.calls == [("create", TAG, PIN, sorted([x + n for n in NAMES + [FORCED]] + [y + n for n in NAMES]))]
+    by_sha = {e["sha512"]: e["url"] for e in index(two_boards)}
+    for board, prefix in ((BOARD_DIR, x), (BOARD_Y, y)):
+        for n in NAMES:
+            data = (two_boards / board / n).read_bytes()
+            url = by_sha[hashlib.sha512(data).hexdigest()]
+            assert url == f"https://github.com/{REPO}/releases/download/{TAG}/{prefix}{n}"
+            assert asset_bytes(gh, prefix + n) == "sha256:" + hashlib.sha256(data).hexdigest()
+    assert index(two_boards)[2]["url"] == OTHER
+    assert index(two_boards, "index_router-FORCE.json")[0]["url"].endswith(f"/{TAG}/{x}{FORCED}")
+
+
+def test_two_boards_run_again_changes_nothing_and_a_lost_asset_comes_back_under_its_name(two_boards):
+    gh = FakeGitHub()
+    run(two_boards, gh, *BOTH)
+    text = (two_boards / "zigbee2mqtt/ota/index_router.json").read_text()
+    gh.calls.clear()
+    assert run(two_boards, gh, *BOTH) == 0
+    assert gh.calls == []
+    assert (two_boards / "zigbee2mqtt/ota/index_router.json").read_text() == text
+    lost = "MODULE_Y-" + NAMES[1]
+    gh.releases_[TAG]["assets"] = [a for a in gh.releases_[TAG]["assets"] if a["name"] != lost]
+    run(two_boards, gh, *BOTH)
+    assert gh.calls == [("upload", TAG, [lost])]
+    data = (two_boards / BOARD_Y / NAMES[1]).read_bytes()
+    assert asset_bytes(gh, lost) == "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def test_two_boards_release_text_lists_the_files_per_board(two_boards):
+    gh = FakeGitHub()
+    run(two_boards, gh, *BOTH, "--board-label", "MODULE_Y=Board Y (1 channel, UNTESTED)")
+    body = gh.releases_[TAG]["body"]
+    assert "only to that board's Tuya manufacturer names" in body
+    assert "MODULE_X:\n\n- `MODULE_X-" in body                 # no label: the board's name
+    assert "Board Y (1 channel, UNTESTED):\n\n- `MODULE_Y-" in body
+    assert f"- `MODULE_Y-{NAMES[1]}`: conversion from the Tuya stock firmware" in body
+    assert body.index("MODULE_X:") < body.index("Board Y")
+
+
+def test_two_boards_of_one_release_leave_a_third_board_to_its_own_run(two_boards):
+    """The ZDMS16 boards' run names its two directories; the TS110E's images in the same index
+    files stay raw links until its own run (its own tag prefix), and run again both are no-ops."""
+    add_second_board(two_boards)
+    gh = FakeGitHub()
+    assert run(two_boards, gh, *BOTH) == 0
+    x, y = "MODULE_X-", "MODULE_Y-"
+    assert gh.calls == [("create", TAG, PIN, sorted([x + n for n in NAMES + [FORCED]] + [y + n for n in NAMES]))]
+    raw = [f"https://github.com/{REPO}/raw/{PIN}/{HK_DIR}/{n}" for n in NAMES]
+    assert urls(two_boards)[-2:] == raw                              # the third board: not moved
+    gh.calls.clear()
+    assert run_board(two_boards, gh, HK_DIR, "ts110e-3mpwqzuu", "Tuya TS110E (ZH-Z06)", "--carried-image", "") == 0
+    assert gh.calls == [("create", HK_TAG, PIN, sorted(NAMES + [FORCED]))]  # one board: plain names
+    assert urls(two_boards)[-2:] == [ora.release_url(REPO, HK_TAG, n) for n in NAMES]
+    assert urls(two_boards)[:2] == [ora.release_url(REPO, TAG, x + n) for n in NAMES]
+    text = (two_boards / "zigbee2mqtt/ota/index_router.json").read_text()
+    gh.calls.clear()
+    assert run(two_boards, gh, *BOTH) == 0
+    assert run_board(two_boards, gh, HK_DIR, "ts110e-3mpwqzuu", "Tuya TS110E (ZH-Z06)", "--carried-image", "") == 0
+    assert gh.calls == []
+    assert (two_boards / "zigbee2mqtt/ota/index_router.json").read_text() == text
+
+
+def test_two_boards_without_their_bin_dirs_are_refused(two_boards):
+    gh = FakeGitHub()
+    with pytest.raises(SystemExit, match="give a --bin-dir per board"):
+        run(two_boards, gh)
+    assert gh.calls == []
+
+
+def test_a_release_link_that_names_another_file_is_refused(tree):
+    f = tree / "zigbee2mqtt/ota/index_router.json"
+    data = json.loads(f.read_text())
+    data[0]["url"] = f"https://github.com/{REPO}/releases/download/{TAG}/something-else.zigbee"
+    f.write_text(json.dumps(data, indent=2))
+    with pytest.raises(SystemExit, match="is not the file"):
+        run(tree, FakeGitHub())
