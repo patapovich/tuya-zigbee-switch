@@ -1259,7 +1259,7 @@ const ext = (d) => d.extend.find((x) => !x.fake && (x.exposes ?? []).some(
 """
 
 
-def test_the_converter_shows_it_on_every_zdms16_2_and_ts110e_definition():
+def test_the_converter_shows_it_on_every_zdms16_and_ts110e_definition():
     import json
 
     from generated_converter import run_node
@@ -1269,8 +1269,11 @@ console.log(JSON.stringify(definitions.filter((d) => d.extend).map((d) => [d.mod
              endpoint: x.endpoint ?? null, label: x.label}))])));
 """))
     shown = {model for model, exposes in out if exposes}
-    assert shown == {"ZDMS16-2", "TS110E_2gang_2"}          # the modules converted with W4c
-    assert sorted(model for model, exposes in out if exposes) == ["TS110E_2gang_2"] + ["ZDMS16-2"] * 3
+    # the modules converted with W4c; the untested ZDMS16-1 and fjms2pi9 definitions too (the
+    # ZDMS16-2's firmware, one channel for the ZDMS16-1)
+    assert shown == {"ZDMS16-2", "ZDMS16-1", "TS110E_2gang_2"}
+    assert sorted(model for model, exposes in out if exposes) == \
+        ["TS110E_2gang_2"] + ["ZDMS16-1"] * 6 + ["ZDMS16-2"] * 5
     for model, exposes in out:
         if exposes:
             assert exposes == [{"type": "enum", "access": 5, "values": [
