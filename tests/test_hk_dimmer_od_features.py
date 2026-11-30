@@ -48,16 +48,24 @@ def put(proc, device, ep: int, cluster: int, attr_id: int, value: int) -> None:
     frames(proc, device, 300)
 
 
-def run_g(proc, device, ms: int, ep: int = 1) -> tuple[list[bytes], list[int]]:
+def gesture_pv(device, ep: int = 1) -> int:
+    return attr(device, ep, MULTISTATE, ATTR_PRESENT_VALUE)
+
+
+def run_g(proc, device, ms: int, ep: int = 1, last: int | None = None) -> tuple[list[bytes], list[int]]:
     """Let time pass: the frames to the dimming MCU and the gestures reported (each one a new
-    presentValue, sequence << 4 | gesture), in order."""
+    presentValue, sequence << 4 | gesture), in order. last: the presentValue from before the
+    event whose gestures are wanted (press_g, release_g); without it the one now. The stub's
+    passes run on between the commands (one more per ms without a command), so a gesture that
+    an event reports at once may be out before a read that follows the event."""
     sent, out = [], []
-    last = attr(device, ep, MULTISTATE, ATTR_PRESENT_VALUE)
+    if last is None:
+        last = gesture_pv(device, ep)
     for _ in range(max(1, ms // STEP)):
         device.step_time(STEP)
         pump(proc, 2)
         sent += split(take_tx(proc))
-        pv = attr(device, ep, MULTISTATE, ATTR_PRESENT_VALUE)
+        pv = gesture_pv(device, ep)
         if pv != last:
             assert (pv >> 4) == ((last >> 4) + 1) & 0x0F, (last, pv)    # one at a time
             out.append(pv & 0x0F)
@@ -65,11 +73,24 @@ def run_g(proc, device, ms: int, ep: int = 1) -> tuple[list[bytes], list[int]]:
     return sent, out
 
 
-def tap(proc, device, pin: str = S1, gap: int = 100, ep: int = 1) -> tuple[list[bytes], list[int]]:
+def press_g(proc, device, ms: int, pin: str = S1, ep: int = 1) -> tuple[list[bytes], list[int]]:
+    """Press the wall switch (it stays pressed) and let time pass: the frames and the gestures
+    from the press on."""
+    last = gesture_pv(device, ep)
     device.press_button(pin)
-    a = run_g(proc, device, 60, ep)
+    return run_g(proc, device, ms, ep, last)
+
+
+def release_g(proc, device, ms: int, pin: str = S1, ep: int = 1) -> tuple[list[bytes], list[int]]:
+    """Release it and let time pass: the frames and the gestures from the release on."""
+    last = gesture_pv(device, ep)
     device.release_button(pin)
-    b = run_g(proc, device, gap, ep)
+    return run_g(proc, device, ms, ep, last)
+
+
+def tap(proc, device, pin: str = S1, gap: int = 100, ep: int = 1) -> tuple[list[bytes], list[int]]:
+    a = press_g(proc, device, 60, pin, ep)
+    b = release_g(proc, device, gap, pin, ep)
     return a[0] + b[0], a[1] + b[1]
 
 
@@ -311,10 +332,8 @@ def test_a_momentary_switchs_gestures_are_the_action():
     assert g == [DOUBLE]
     g = tap(proc, device)[1] + tap(proc, device)[1] + tap(proc, device, gap=GAP + 100)[1]
     assert g == [TRIPLE]
-    device.press_button(S1)
-    held = run_g(proc, device, HOLD_AFTER + 600)[1]
-    device.release_button(S1)
-    released = run_g(proc, device, GAP + 100)[1]
+    held = press_g(proc, device, HOLD_AFTER + 600)[1]
+    released = release_g(proc, device, GAP + 100)[1]
     assert held == [HOLD] and released == [RELEASE]
     _, g2 = tap(proc, device, S2, gap=GAP + 100, ep=2)                 # a toggle switch: none
     assert g2 == []
@@ -330,10 +349,8 @@ def test_detached_a_momentary_switch_only_reports_its_gestures():
     assert attr(device, 1, SWITCH_CFG, ATTR_INPUT_MODE) == DETACHED
     sent, g = tap(proc, device, gap=GAP + 100)
     assert g == [SINGLE] and hk(sent) == [] and onoff(device) == 0
-    device.press_button(S1)
-    a = run_g(proc, device, HOLD_AFTER + 1000)
-    device.release_button(S1)
-    b = run_g(proc, device, GAP + 100)
+    a = press_g(proc, device, HOLD_AFTER + 1000)
+    b = release_g(proc, device, GAP + 100)
     assert a[1] + b[1] == [HOLD, RELEASE] and hk(a[0] + b[0]) == [] and onoff(device) == 0
     device.call_zigbee_cmd(1, ON_OFF, ZCL_CMD_ONOFF_ON)                # the network's light
     frames(proc, device, 1500)
@@ -343,10 +360,8 @@ def test_detached_a_momentary_switch_only_reports_its_gestures():
 def test_detached_a_toggle_or_state_switchs_every_change_is_a_single():
     proc, device, _ = start()
     put(proc, device, 1, SWITCH_CFG, ATTR_INPUT_MODE, DETACHED)
-    device.press_button(S1)
-    a = run_g(proc, device, 300)
-    device.release_button(S1)
-    b = run_g(proc, device, 300)
+    a = press_g(proc, device, 300)
+    b = release_g(proc, device, 300)
     assert a[1] == [SINGLE] and b[1] == [SINGLE] and hk(a[0] + b[0]) == [] and onoff(device) == 0
 
 
@@ -355,10 +370,8 @@ def test_off_the_wall_switch_is_ignored():
     set_switch_type(proc, device, 1, SWITCH_MOMENTARY)
     put(proc, device, 1, SWITCH_CFG, ATTR_INPUT_MODE, OFF)
     sent, g = tap(proc, device, gap=GAP + 100)
-    device.press_button(S1)
-    a = run_g(proc, device, HOLD_AFTER + 600)
-    device.release_button(S1)
-    b = run_g(proc, device, GAP + 100)
+    a = press_g(proc, device, HOLD_AFTER + 600)
+    b = release_g(proc, device, GAP + 100)
     assert g == [] and a[1] + b[1] == [] and hk(sent + a[0] + b[0]) == [] and onoff(device) == 0
 
 
@@ -368,17 +381,17 @@ def test_the_fast_press_reports_the_press_at_once_and_no_multi_taps():
     put(proc, device, 1, SWITCH_CFG, ATTR_INPUT_MODE, DETACHED)
     put(proc, device, 1, SWITCH_CFG, ATTR_FAST_PRESS, 1)
     assert attr(device, 1, SWITCH_CFG, ATTR_FAST_PRESS) == 1
+    before = gesture_pv(device)
     device.set_gpio(S1, 0)
-    press = run_g(proc, device, 100)[1]                                 # within the debounce
+    press = run_g(proc, device, 100, last=before)[1]                    # within the debounce
+    before = gesture_pv(device)
     device.set_gpio(S1, 1)
-    after = run_g(proc, device, GAP + 200)[1]
+    after = run_g(proc, device, GAP + 200, last=before)[1]
     assert press == [PRESS] and after == []
     g = tap(proc, device)[1] + tap(proc, device, gap=GAP + 100)[1]
     assert g == [PRESS, PRESS]                                          # no double
-    device.press_button(S1)
-    a = run_g(proc, device, HOLD_AFTER + 500)[1]
-    device.release_button(S1)
-    b = run_g(proc, device, GAP + 100)[1]
+    a = press_g(proc, device, HOLD_AFTER + 500)[1]
+    b = release_g(proc, device, GAP + 100)[1]
     assert a == [PRESS, HOLD] and b == [RELEASE]
     put(proc, device, 1, SWITCH_CFG, ATTR_INPUT_MODE, NORMAL)           # normal: no fast press
     assert tap(proc, device, gap=GAP + 100)[1] == [SINGLE]
@@ -393,8 +406,7 @@ def test_a_mode_change_during_a_hold_leaves_the_light_where_it_is_and_skips_the_
     device.write_zigbee_attr(1, SWITCH_CFG, ATTR_INPUT_MODE, DETACHED)
     after = hk(frames(proc, device, 1000))
     shown = level(device)
-    device.release_button(S1)
-    released, g = run_g(proc, device, GAP + 200)
+    released, g = release_g(proc, device, GAP + 200)
     assert rising(held) and len(after) <= 1 and all(abs(x - held[-1]) <= 3 for x in after), (held, after)
     assert abs(shown - 40) > 10 and hk(released) == [] and g == [] and onoff(device) == 1
     assert abs(hk_out(zcl_value(shown)) - held[-1]) <= 3
@@ -404,12 +416,10 @@ def test_a_press_begun_in_another_mode_is_not_acted_on_at_its_release():
     proc, device, _ = start()
     set_switch_type(proc, device, 1, SWITCH_MOMENTARY)
     put(proc, device, 1, SWITCH_CFG, ATTR_INPUT_MODE, DETACHED)
-    device.press_button(S1)
-    run_g(proc, device, 100)
+    press_g(proc, device, 100)
     device.write_zigbee_attr(1, SWITCH_CFG, ATTR_INPUT_MODE, NORMAL)
     run_g(proc, device, 600)                                            # (no hold: skipped too)
-    device.release_button(S1)
-    sent, g = run_g(proc, device, GAP + 200)
+    sent, g = release_g(proc, device, GAP + 200)
     assert hk(sent) == [] and g == [] and onoff(device) == 0
     assert tap(proc, device, gap=GAP + 100)[1] == [SINGLE] and onoff(device) == 1
 
