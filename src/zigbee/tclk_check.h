@@ -18,13 +18,16 @@
  * (zigbee/nwk_sec.h), reported at once to the Basic cluster's bindings (the converter binds
  * them to the coordinator). Any tunnel, or a join of the router's own (a new key), ends it,
  * reported too. RAM only: a restart starts over.
- * A trust centre that allows no join at that moment drops the Update Devices too, whatever the
- * key: joining allowed through this router alone (Zigbee2MQTT's "permit join" via one device:
- * the coordinator itself does not permit then), or a child the trust centre does not know (a
- * removed device's trust centre rejoins, which go on whether anything permits or not). So an
- * Update Device is watched only while joining is open network-wide: the last Mgmt_Permit_Joining
- * the router got was the coordinator's broadcast with a time (tclk_check_permit_joining), and the
- * router's own permit of it still runs.
+ * A trust centre that takes no join at that moment drops the Update Devices too, whatever the
+ * key: another router opened joining (its broadcast after a join of its own: whether the trust
+ * centre follows it is not known), or a child the trust centre does not know (a removed device's
+ * trust centre rejoins, which go on whether anything permits or not). So an Update Device is
+ * watched only while the coordinator has joining open through this router: the last
+ * Mgmt_Permit_Joining the router got was the coordinator's with a time
+ * (tclk_check_permit_joining), as a broadcast or to this router alone (Zigbee2MQTT's "permit
+ * join" for all and via one device: a host that opens joining through one router has its trust
+ * centre take the joins that come through it, and a Z-Stack coordinator under Zigbee2MQTT does),
+ * and the router's own permit of it still runs.
  * Router builds with TCLK_CHECK (src/telink/Makefile: the ZDMS16-2 in its normal build on the
  * 1 MB map, not in its transition build, ROOM_512K; telink/hal/zigbee_security.c); the stub has
  * it for every board. */
@@ -41,10 +44,11 @@
  * window. Native-width arguments (no extension). */
 void tclk_check_update_device(unsigned status, unsigned tc_link_key_type, unsigned permitting);
 
-/* A Mgmt_Permit_Joining came: network_wide 1 for the coordinator's broadcast with a time (the
- * trust centre allows joins then too), 0 for anything else (a close; a request to this router
- * alone, or from another router, which leaves the trust centre's own permit unknown). */
-void tclk_check_permit_joining(unsigned network_wide);
+/* A Mgmt_Permit_Joining came: by_coordinator 1 for the coordinator's request with a time, as a
+ * broadcast or to this router alone (its trust centre takes the joins through this router then),
+ * 0 for anything else (a close; another router's request, which leaves the trust centre's own
+ * permit unknown). */
+void tclk_check_permit_joining(unsigned by_coordinator);
 
 /* The key works: a tunnel came from the trust centre, or the router joined a network of its own
  * (a new key). */

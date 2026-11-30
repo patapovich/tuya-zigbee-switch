@@ -127,13 +127,14 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
   device joins through the module, without a word. Nothing is sent to find out: after such an
   Update Device the module waits 2 s for the trust centre's tunnel, and 3 in a row without one
   make `nwk_command_security` say `tc_link_key_stale` (Basic 0xff5d value 4), reported to the
-  Basic cluster's bindings. Only while joining is open to the whole network (the coordinator's
-  broadcast, Zigbee2MQTT's "permit join" for all, and the module's permit of it still runs): a
-  coordinator that does not allow joins itself drops the Update Devices whatever the key, as with
-  "permit join" via one device, and a removed device's trust centre rejoins go on whether
-  anything permits or not. A tunnel or a join of its own ends it, a restart starts over (RAM
-  only). If devices still cannot join through the module, re-pair it. A TS110E paired before
-  needs a Reconfigure once: the converter binds its Basic cluster at configure, and without that
+  Basic cluster's bindings. Only while the coordinator has joining open through the module
+  (Zigbee2MQTT's "permit join" for all or via the module alone, and the module's permit of it
+  still runs): when another router opened joining, the module cannot tell whether the trust
+  centre takes joins at all, and a removed device's trust centre rejoins go on whether anything
+  permits or not. A tunnel or a join of its own ends it, a restart starts over (RAM only). When
+  the value says stale and devices still cannot join through the module, re-pair it.
+  A TS110E paired before needs a Reconfigure once: the converter binds its Basic cluster at
+  configure, and without that
   bind the report never reaches Zigbee2MQTT. A ZDMS16-2 has that bind from configure with Open
   Dimmer or the SWD master (the SW token, on by default); with a stock MCU and neither, only a
   read shows the value. Bench builds (`UPDDEV_PLAIN_COPY=1`, only with `MCU_DUMP=1`: make stops

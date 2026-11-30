@@ -413,12 +413,12 @@ const romasku = {
     // restart and join, and routers of this firmware drop such frames, so the coordinator lost
     // its routes to the module. The module checks the flag at every start-up and join and puts
     // it back: repaired_at_start / repaired_at_join say it had to (until its next restart).
-    // tc_link_key_stale (src/zigbee/tclk_check.h): while joining was open network-wide, the
-    // coordinator answered none of the last 3 devices that tried to join through the module,
-    // which it does when it cannot decrypt the module's Update Device (a trust centre link key
-    // it no longer holds); the module reports it, and the next answer or a join of its own ends
-    // it. Joining allowed via one device only is not judged (the coordinator itself may refuse
-    // the joins then). tclkCheck: the module's build has that check (the TS110E, and the ZDMS16-2
+    // tc_link_key_stale (src/zigbee/tclk_check.h): while the coordinator had joining open
+    // through the module (its permit for all or via the module alone), it answered none of the
+    // last 3 devices that tried to join through the module, which it does when it cannot decrypt
+    // the module's Update Device (a trust centre link key it no longer holds); the module
+    // reports it, and the next answer or a join of its own ends it. Joining opened by another
+    // router is not judged (the coordinator itself may refuse the joins then). tclkCheck: the module's build has that check (the TS110E, and the ZDMS16-2
     // on the 1 MB map from the build after the transition; its transition and its 512 KB-map
     // builds leave it out, for room on the 512 KB map, and never report the value). Without it
     // the description leaves the value out, which stays in the list (the entity's options).
@@ -427,7 +427,7 @@ const romasku = {
         const values = ["unsecured", "secured", "repaired_at_start", "repaired_at_join", "tc_link_key_stale"];
         const expose = e.enum("nwk_command_security", ea.STATE_GET, values)
             .withLabel("Network command security")
-            .withDescription("Whether the network commands the module sends (link status, route discovery) are secured. repaired_at_start / repaired_at_join: they were unsecured, which other routers drop, and the module repaired it at its start-up or at a join (shown until its next restart); unsecured: a network without network security" + (tclkCheck ? "; tc_link_key_stale: while joining was open to the whole network (not via one device), the coordinator answered none of the last 3 devices that tried to join through the module, most likely because it no longer has the module's trust centre link key; it ends at the next answer. If devices still cannot join through the module, re-pair the module" : ""))
+            .withDescription("Whether the network commands the module sends (link status, route discovery) are secured. repaired_at_start / repaired_at_join: they were unsecured, which other routers drop, and the module repaired it at its start-up or at a join (shown until its next restart); unsecured: a network without network security" + (tclkCheck ? "; tc_link_key_stale: while the coordinator had joining open through the module (permit join for all or via the module), the coordinator answered none of the last 3 devices that tried to join through the module, most likely because it no longer has the module's trust centre link key; it ends at the next answer. If devices still cannot join through the module, re-pair the module" : ""))
             .withCategory("diagnostic");
         return {
             isModernExtend: true,

@@ -24,10 +24,10 @@
                                         * (on routers before its first link status) */
 
 /* Router builds with the trust centre link key check (TCLK_CHECK: not the ZDMS16-2's transition
- * build): while joining was open network-wide, the trust centre answered none of the last joins
- * of children through the module, so it most likely no longer reads the module's trust centre
- * link key (zigbee/tclk_check.h). It stands in for the state above until the trust centre
- * answers again or the module joins a network of its own; a rejoin keeps it. */
+ * build): while the coordinator had joining open through the module, the trust centre answered
+ * none of the last joins of children through it, so it most likely no longer reads the module's
+ * trust centre link key (zigbee/tclk_check.h). It stands in for the state above until the trust
+ * centre answers again or the module joins a network of its own; a rejoin keeps it. */
 #define NWK_SEC_TC_KEY_STALE         4
 
 extern uint8_t g_nwk_sec_state;

@@ -8,16 +8,17 @@ centre that no longer holds the same key drops it without a word: no child joins
 router. The check sends nothing: after such an Update Device it waits 2 s for a tunnel, and 3
 windows in a row without one make Basic 0xff5d say tc_link_key_stale (4), reported to the Basic
 cluster's bindings; a tunnel or a join of the router's own ends it. Update Devices count only
-while joining is open network-wide (the coordinator's broadcast Mgmt_Permit_Joining, and the
-router's permit of it runs): a trust centre that does not allow joins itself (joining allowed via
-one router only, a removed device's trust centre rejoins) drops them whatever the key.
+while the coordinator has joining open through the router (its Mgmt_Permit_Joining with a time, a
+broadcast or to this router alone, and the router's permit of it runs): a trust centre that takes
+no join then (another router opened joining, a removed device's trust centre rejoins) drops them
+whatever the key.
 
 Here:
 - the state machine (tclk_check.c with nwk_sec.c) on the host against a model, every input, and
   with the start-up / join check of the "secure all" flag (nwk_sec_check_state) in between;
 - the Telink wraps cut out of zigbee_security.c and built for the host over stand-ins: what they
   pass on, that the request is read before the stack takes its buffer over, the type swap only
-  with UPDDEV_PLAIN_COPY, which Mgmt_Permit_Joining opens joining network-wide;
+  with UPDDEV_PLAIN_COPY, which Mgmt_Permit_Joining is the coordinator's with a time;
 - the build: the wraps, the source and TCLK_CHECK only in router builds but the ZDMS16-2's
   transition build (ROOM_512K), the define only with UPDDEV_PLAIN_COPY=1 and MCU_DUMP=1 (no
   release build sets it), and tc32-gcc's code of the wrap writes nothing without it;
@@ -109,7 +110,7 @@ hal_zigbee_status_t hal_zigbee_send_report_attr(uint8_t ep, uint16_t cl, uint16_
 static unsigned permitting = 1;
 void h_upd(unsigned s, unsigned t) { tclk_check_update_device(s, t, permitting); }
 void h_permitting(int p) { permitting = (unsigned)p; }
-void h_permit(int network_wide) { tclk_check_permit_joining((unsigned)network_wide); }
+void h_permit(int by_coordinator) { tclk_check_permit_joining((unsigned)by_coordinator); }
 void h_ok(void) { tclk_check_ok(); }
 int h_fire(void) {
     hal_task_t *t = sched;
@@ -135,7 +136,7 @@ void h_last_report(uint8_t *out) {
 @pytest.fixture
 def sm(tmp_path):
     """A fresh build per test: the state machine's statics start at zero, as at a start-up; then
-    joining opened network-wide (the coordinator's broadcast), and the router permits."""
+    joining opened by the coordinator (its request with a time), and the router permits."""
     (tmp_path / "h.c").write_text(HARNESS)
     so = tmp_path / "tclk.so"
     subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Werror", "-DHAL_STUB", "-I", str(SRC),
@@ -173,18 +174,18 @@ class Model:
         self.state = SECURED
         self.scheduled = False
         self.reports: list[int] = []
-        self.network_wide = True                # as the fixture leaves it
+        self.by_coordinator = True              # as the fixture leaves it
         self.permitting = True
 
     def upd(self, status: int, key_type: int) -> None:
         if key_type == GLOBAL or status not in (UNSECURED_JOIN, TC_REJOIN) or self.waiting:
             return
-        if not (self.permitting and self.network_wide):
+        if not (self.permitting and self.by_coordinator):
             return
         self.waiting = self.scheduled = True
 
-    def permit(self, network_wide: int) -> None:
-        self.network_wide = bool(network_wide)
+    def permit(self, by_coordinator: int) -> None:
+        self.by_coordinator = bool(by_coordinator)
 
     def fire(self) -> None:
         self.scheduled = self.waiting = False
@@ -319,9 +320,9 @@ def not_watched(lib) -> None:
         assert lib.h_scheduled() == -1, status
 
 
-def test_nothing_is_watched_until_joining_is_open_network_wide(sm):
+def test_nothing_is_watched_until_the_coordinator_opens_joining(sm):
     """At a start-up the last Mgmt_Permit_Joining is not known: nothing is watched until the
-    coordinator's broadcast opens joining."""
+    coordinator's request opens joining."""
     sm.h_permit(0)                              # as at a start-up (the fixture opened it)
     for _ in range(2 * MISSES):
         not_watched(sm)
@@ -331,13 +332,14 @@ def test_nothing_is_watched_until_joining_is_open_network_wide(sm):
     assert sm.h_schedules() == 1
 
 
-def test_joining_via_this_router_alone_is_not_watched(sm):
-    """Zigbee2MQTT's "permit join" via one device sends the request to that router alone: the
-    coordinator does not permit itself, and its trust centre drops the Update Devices whatever the
-    key. No misses then: the two before stay two."""
+def test_joining_opened_by_another_router_is_not_watched(sm):
+    """A router that just joined broadcasts a Mgmt_Permit_Joining of its own, and this router
+    permits for its time too: whether the trust centre takes joins then is not known, and one
+    that does not drops the Update Devices whatever the key. No misses then: the two before stay
+    two."""
     miss(sm)
     miss(sm)
-    sm.h_permit(0)                              # permit via this router alone
+    sm.h_permit(0)                              # another router's request
     for _ in range(5 * MISSES):
         not_watched(sm)
     assert state(sm) == SECURED and sm.h_reports() == 0
@@ -382,9 +384,9 @@ def test_it_follows_the_model_for_any_sequence(sm, seed):
             model.upd(status, key_type)
         elif op < 0.45:
             if rnd.random() < 0.5:
-                network_wide = rnd.choice([0, 1, 1, 2, 0xFF])
-                sm.h_permit(network_wide)
-                model.permit(network_wide)
+                by_coordinator = rnd.choice([0, 1, 1, 2, 0xFF])
+                sm.h_permit(by_coordinator)
+                model.permit(by_coordinator)
             else:
                 permitting = rnd.choice([0, 1, 1])
                 sm.h_permitting(permitting)
@@ -518,21 +520,23 @@ def test_the_update_device_wrap(tmp_path, plain_copy):
                     (status, key_type)
 
 
-@pytest.mark.parametrize("dst, src, duration, network_wide", [
+@pytest.mark.parametrize("dst, src, duration, by_coordinator", [
     (0xFFFC, 0x0000, 254, 1),       # Zigbee2MQTT's "permit join" (all): the coordinator's broadcast
     (0xFFFD, 0x0000, 60, 1),
     (0xFFFF, 0x0000, 255, 1),
     (0xFFFC, 0x0000, 0, 0),         # its close
-    (0x1234, 0x0000, 254, 0),       # "permit join" via this router alone
+    (0x1234, 0x0000, 254, 1),       # "permit join" via this router alone: the coordinator's too
+    (0x1234, 0x0000, 0, 0),         # its close
     (0xFFFC, 0x4321, 180, 0),       # another router's broadcast (after its own join)
-    (0x0000, 0x4321, 180, 0),
-], ids=["all", "rx_on", "all_ffff", "close", "this_router", "other_router", "other_unicast"])
-def test_the_permit_wrap_tells_whether_joining_is_open_network_wide(tmp_path, dst, src, duration,
-                                                                    network_wide):
+    (0x1234, 0x4321, 180, 0),
+], ids=["all", "rx_on", "all_ffff", "close", "this_router", "this_router_close", "other_router",
+        "other_unicast"])
+def test_the_permit_wrap_tells_whether_the_coordinator_opened_joining(tmp_path, dst, src,
+                                                                      duration, by_coordinator):
     """Read before the stack's handler, which gets the buffer as it was and frees it."""
     lib = build_wraps(tmp_path, False)
     lib.h_permit_req(dst, src, duration)
-    assert wrap_log(lib) == [("j", network_wide, 0), ("z", 1, 0)]
+    assert wrap_log(lib) == [("j", by_coordinator, 0), ("z", 1, 0)]
 
 
 def test_the_tunnel_wrap_tells_the_check_and_passes_the_buffer_on(tmp_path):
@@ -763,7 +767,7 @@ PERMIT_S = 254                          # Zigbee2MQTT's "permit join" time
 
 def stub(config: str = RELAY, dp_config: str | None = None, joined: bool = True,
          permit: bool = True) -> StubProc:
-    """permit: joining opened network-wide (the coordinator's broadcast, for PERMIT_S)."""
+    """permit: joining opened by the coordinator (its request, for PERMIT_S)."""
     proc = StubProc(device_config=config, dp_config=dp_config, joined=joined).start()
     if permit:
         assert proc.exec(f"tclk permit 1 {PERMIT_S}").ok
@@ -922,16 +926,16 @@ def stub_not_watched(proc: StubProc, device: Device, status: int = UNSECURED_JOI
     stub_miss(proc, device, status)
 
 
-@pytest.mark.parametrize("how", ["start_up", "this_router", "closed", "ran_out"])
-def test_stub_unanswered_joins_count_only_while_joining_is_open_network_wide(how):
-    """At a start-up (nothing known), with joining allowed via this router alone, after the
+@pytest.mark.parametrize("how", ["start_up", "other_router", "closed", "ran_out"])
+def test_stub_unanswered_joins_count_only_while_the_coordinator_has_joining_open(how):
+    """At a start-up (nothing known), with joining opened by another router, after the
     coordinator's close, and once the router's permit has run out (a removed device's trust
-    centre rejoins go on): no misses, however many. The coordinator's broadcast again: 3 make it
+    centre rejoins go on): no misses, however many. The coordinator's request again: 3 make it
     stale."""
     proc = stub(permit=how != "start_up")
     try:
         device = Device(proc)
-        if how == "this_router":
+        if how == "other_router":
             tclk(proc, "permit", 0, PERMIT_S)
         elif how == "closed":
             tclk(proc, "permit", 1, 0)
@@ -997,6 +1001,7 @@ console.log(JSON.stringify({{
                              "tc_link_key_stale"]
     # both have the check (the ZDMS16-2 in its builds on the 1 MB map after the transition)
     text = out["description"]
-    assert ("tc_link_key_stale: while joining was open to the whole network (not via one "
-            "device), the coordinator answered none of the last 3 devices" in text)
+    assert ("tc_link_key_stale: while the coordinator had joining open through the module "
+            "(permit join for all or via the module), the coordinator answered none of the last "
+            "3 devices" in text)
     assert text.rstrip(".").endswith("re-pair the module")           # the last step

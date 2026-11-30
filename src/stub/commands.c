@@ -715,12 +715,13 @@ static int cmd_link_status(int argc, char **argv) {
 
 #endif
 
-/* tclk permit <network_wide> <s>: a Mgmt_Permit_Joining came, as the router's wrap tells the
- * trust centre link key check (zigbee/tclk_check.h): network_wide 1 for the coordinator's
- * broadcast, 0 for a request to this router alone; s the time, for which the router then allows
- * joins (0: a close). tclk upddev <status> <type>: the stack sends an Update Device for a child
- * (the request's status, ss_ib.tcLinkKeyType), with whether the router allows joins now; tclk
- * tunnel: the trust centre's tunnel came. Prints the state of Basic 0xff5d (zigbee/nwk_sec.h). */
+/* tclk permit <by_coordinator> <s>: a Mgmt_Permit_Joining came, as the router's wrap tells the
+ * trust centre link key check (zigbee/tclk_check.h): by_coordinator 1 for the coordinator's
+ * request (a broadcast, or to this router alone), 0 for another router's; s the time, for which
+ * the router then allows joins (0: a close). tclk upddev <status> <type>: the stack sends an
+ * Update Device for a child (the request's status, ss_ib.tcLinkKeyType), with whether the router
+ * allows joins now; tclk tunnel: the trust centre's tunnel came. Prints the state of Basic 0xff5d
+ * (zigbee/nwk_sec.h). */
 static uint32_t tclk_permit_since, tclk_permit_ms;
 
 static int tclk_number(const char *arg, unsigned long max, unsigned long *out) {
@@ -751,7 +752,7 @@ static int cmd_tclk(int argc, char **argv) {
     } else if (argc == 2 && strcmp(argv[1], "tunnel") == 0) {
         tclk_check_ok();
     } else {
-        fprintf(stderr, "Usage: tclk upddev <status> <type> | tclk permit <network_wide> <s> | "
+        fprintf(stderr, "Usage: tclk upddev <status> <type> | tclk permit <by_coordinator> <s> | "
                 "tclk tunnel\n");
         io_res_err("usage");
         return -1;

@@ -8,11 +8,11 @@
  * to load for all of it and no initial values in flash. */
 static struct {
     hal_task_t task;
-    uint8_t    waiting;       /* an Update Device waits for its tunnel */
-    uint8_t    misses;        /* windows in a row without one */
-    uint8_t    before;        /* the state NWK_SEC_TC_KEY_STALE stands in for */
-    uint8_t    network_wide;  /* the last Mgmt_Permit_Joining opened joining network-wide (0 at a
-                               * start-up: not known until the next one) */
+    uint8_t    waiting;         /* an Update Device waits for its tunnel */
+    uint8_t    misses;          /* windows in a row without one */
+    uint8_t    before;          /* the state NWK_SEC_TC_KEY_STALE stands in for */
+    uint8_t    by_coordinator;  /* the last Mgmt_Permit_Joining was the coordinator's with a time
+                                 * (0 at a start-up: not known until the next one) */
 } tclk;
 
 /* The state, reported to the Basic cluster's bindings (the converter binds it to the
@@ -34,9 +34,9 @@ static void tclk_window_end(void *arg) {
 }
 
 void tclk_check_update_device(unsigned status, unsigned tc_link_key_type, unsigned permitting) {
-    /* (status | 2) == 3: 1 or 3; only while joining is open network-wide (tclk_check.h) */
+    /* (status | 2) == 3: 1 or 3; only while the coordinator's permit runs here (tclk_check.h) */
     if (tc_link_key_type == 1 || (status | 2u) != 3u || tclk.waiting || !permitting ||
-        !tclk.network_wide) {
+        !tclk.by_coordinator) {
         return;
     }
     tclk.waiting      = 1;
@@ -44,8 +44,8 @@ void tclk_check_update_device(unsigned status, unsigned tc_link_key_type, unsign
     hal_tasks_schedule(&tclk.task, TCLK_CHECK_WINDOW_MS);
 }
 
-void tclk_check_permit_joining(unsigned network_wide) {
-    tclk.network_wide = network_wide != 0;
+void tclk_check_permit_joining(unsigned by_coordinator) {
+    tclk.by_coordinator = by_coordinator != 0;
 }
 
 void tclk_check_ok(void) {

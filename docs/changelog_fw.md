@@ -269,11 +269,11 @@ Please describe what you are working on, under ## Upcoming
   router drops it: no device joins through the router, and nothing else shows it. Nothing is sent
   to find out: after such an Update Device the router waits 2 s for the trust centre's tunnel; 3
   in a row without one make Basic 0xff5d say 4 (`tc_link_key_stale` in Z2M), reported to the
-  Basic cluster's bindings; a tunnel or a join of its own ends it (RAM only). Only while joining
-  is open to the whole network (the last Mgmt_Permit_Joining was the coordinator's broadcast and
-  the router's permit of it runs): a coordinator that does not allow joins itself drops the
-  Update Devices whatever the key (joining allowed via one router only, a removed device's trust
-  centre rejoins). On the TS110E the converter binds the Basic cluster at configure for the
+  Basic cluster's bindings; a tunnel or a join of its own ends it (RAM only). Only while the
+  coordinator has joining open through the router (the last Mgmt_Permit_Joining was the
+  coordinator's with a time, a broadcast or to this router alone, and the router's permit of it
+  runs): a trust centre that takes no join then drops the Update Devices whatever the key
+  (joining opened by another router, a removed device's trust centre rejoins). On the TS110E the converter binds the Basic cluster at configure for the
   report: a unit paired before needs a Reconfigure. A ZDMS16-2 has that bind from configure with
   Open Dimmer or the SWD master. `UPDDEV_PLAIN_COPY=1` builds (bench only: make stops without
   `MCU_DUMP=1`; not tried on hardware) also send the Update Device with the network key alone, as

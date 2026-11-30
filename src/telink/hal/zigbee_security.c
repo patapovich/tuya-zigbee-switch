@@ -54,13 +54,12 @@ void __wrap_ss_apsTunnelCmdHandle(void *buf) {
 }
 
 /* A Mgmt_Permit_Joining request (the APS indication; its ZDP payload: the sequence number, the
- * time in s, the trust centre significance). Network-wide: the coordinator's broadcast with a
- * time, as Zigbee2MQTT's "permit join" (all) sends it; its "permit join" via one device sends it
- * to that device alone. Read before the handler, which frees the buffer. */
+ * time in s, the trust centre significance). The coordinator's: its request with a time, as a
+ * broadcast (Zigbee2MQTT's "permit join" for all) or to this router alone (its "permit join" via
+ * one device). Read before the handler, which frees the buffer. */
 void __wrap_zdo_mgmtPermitJoinIndicate(void *buf) {
     const aps_data_ind_t *ind = (const aps_data_ind_t *)buf;
 
-    tclk_check_permit_joining(ZB_NWK_IS_ADDRESS_BROADCAST(ind->dst_addr) &&
-                              ind->src_short_addr == 0x0000u && ind->asdu[1] != 0u);
+    tclk_check_permit_joining(ind->src_short_addr == 0x0000u && ind->asdu[1] != 0u);
     __real_zdo_mgmtPermitJoinIndicate(buf);
 }
