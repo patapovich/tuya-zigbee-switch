@@ -3,6 +3,10 @@
     make_z2m_ota_index.py --db_file device_db.yaml --board B FILE INDEX
         the entry of the OTA file FILE into INDEX, in place of an entry with the same key
         (manufacturerName list, manufacturerCode, imageType);
+    make_z2m_ota_index.py --experimental --db_file DB INDEX EXPERIMENTAL_INDEX
+        EXPERIMENTAL_INDEX = INDEX plus the conversion entries of the experimental boards
+        (device_db `experimental: true`; experimental_index below). After everything else that
+        writes INDEX (the pinned merge, the release links).
     make_z2m_ota_index.py --pinned PINNED INDEX
         the pinned entries of PINNED (zigbee2mqtt/ota/pinned_<type>[-FORCE].json) into INDEX,
         each unless INDEX has an entry that stands for it (merge_pinned below).
@@ -95,7 +99,12 @@ def from_tuya_entries(entry: dict, board: str, db: dict) -> list[dict]:
     same = [(name, other) for name, other in db.items()
             if isinstance(other, dict) and other.get("config_str") == device["config_str"]
             and other.get("stock_manufacturer_name")]
-    untested = [other for _, other in same if other.get("untested")]
+    # Experimental boards: never in this index (experimental_index adds their entries to the
+    # experimental index only).
+    hidden = {o["stock_manufacturer_name"] for _, o in same if o.get("experimental")}
+    if hidden:
+        entry = {**entry, "manufacturerName": [n for n in entry["manufacturerName"] if n not in hidden]}
+    untested = [other for _, other in same if other.get("untested") and not other.get("experimental")]
     if not untested:
         return [entry]
     out = []
@@ -108,6 +117,54 @@ def from_tuya_entries(entry: dict, board: str, db: dict) -> list[dict]:
                 "maxFileVersion": min(o["stock_max_file_version"] for o in untested),
                 "releaseNotes": UNTESTED_RELEASE_NOTES})
     return out
+
+
+# The -from_tuya entries of experimental boards (device_db experimental: true, with untested):
+# only in the experimental index, which a user sets as the OTA index in place of the default one.
+EXPERIMENTAL_RELEASE_NOTES = (
+    "EXPERIMENTAL and UNTESTED on this Tuya name: no unit has been converted yet, and the board "
+    "is only believed to be the tested one. The conversion is one-way (no OTA way back to the "
+    "stock firmware); a different board may stay dark or need a wired flash. Read first: "
+    "https://github.com/patapovich/tuya-zigbee-switch/blob/home-dimmer/docs/ts110e.md#other-names-experimental"
+)
+
+
+def experimental_index(index_data: list[dict], db: dict) -> tuple[list[dict], list[str]]:
+    """(the index plus the experimental boards' conversion entries, a line per board about what
+    was done). An experimental board gets a copy of the -from_tuya entry of the built board
+    with its config_str (the same image), for its own stock name and stock file versions;
+    boards with the same image and the same versions share one entry. A board whose image is not
+    in the index (not built in this run) gets none."""
+    out, notes, groups = list(index_data), [], {}
+    for name, board in db.items():
+        if not (isinstance(board, dict) and board.get("experimental")):
+            continue
+        built = [o for o in db.values() if isinstance(o, dict) and o.get("build", True)
+                 and o.get("config_str") == board.get("config_str") and o.get("stock_manufacturer_name")]
+        source = None
+        for b in built:
+            source = next((e for e in index_data
+                           if e.get("fileVersion") == 0xFFFFFFFF
+                           and e.get("imageType") == b.get("stock_image_type")
+                           and e.get("manufacturerCode") == b.get("stock_manufacturer_id")
+                           and b["stock_manufacturer_name"] in (e.get("manufacturerName") or [])
+                           and "minFileVersion" not in e), None)
+            if source:
+                break
+        if not source:
+            notes.append(f"{name}: no -from_tuya entry of its image in the index, left out")
+            continue
+        key = (source["sha512"], board["stock_min_file_version"], board["stock_max_file_version"])
+        if key not in groups:
+            groups[key] = {**source, "manufacturerName": [],
+                           "minFileVersion": board["stock_min_file_version"],
+                           "maxFileVersion": board["stock_max_file_version"],
+                           "releaseNotes": EXPERIMENTAL_RELEASE_NOTES}
+            out.append(groups[key])
+        groups[key]["manufacturerName"].append(board["stock_manufacturer_name"])
+        notes.append(f"{name}: {board['stock_manufacturer_name']} -> {source['fileName']} "
+                     f"(stock file versions {key[1]}..{key[2]})")
+    return out, notes
 
 
 def make_ota_index_entry(file: Path, base_url: str, manufacturer_names: list[str] | None) -> dict[str, str | int]:
@@ -252,11 +309,21 @@ if __name__ == "__main__":
     parser.add_argument("--board", required=False, help="Used to select manufacturerName list to avoid flashing wrong devices")
     parser.add_argument("--pinned", action="store_true",
                         help="INPUT is a pinned entry file: add its entries to the index (merge_pinned)")
+    parser.add_argument("--experimental", action="store_true",
+                        help="INPUT is the default index: write it plus the experimental boards' "
+                             "conversion entries as the index file (experimental_index)")
 
     args = parser.parse_args()
 
     if args.pinned:
         exit(merge_pinned_file(Path(args.filename), Path(args.index_file)))
+    if args.experimental:
+        merged, notes = experimental_index(json.loads(Path(args.filename).read_text() or "[]"),
+                                           yaml.safe_load(Path(args.db_file).read_text()))
+        for note in notes:
+            print(f"{args.index_file}: {note}")
+        Path(args.index_file).write_text(json.dumps(merged, indent=2))
+        exit(0)
 
     db_str = Path(args.db_file).read_text()
     db = yaml.safe_load(db_str)

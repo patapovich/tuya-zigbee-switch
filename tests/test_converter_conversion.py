@@ -38,10 +38,34 @@ console.log(JSON.stringify(stock.map((d) => ({vendor: d.vendor, ota: d.ota, fing
 """))
     assert out == [{
         "vendor": "Tuya", "ota": True, "zigbeeModel": None,
-        # the board's stock name only (device_db); not the other TS110E the stock definition has
-        "fingerprint": [{"modelID": "TS110E", "manufacturerName": "_TZ3210_3mpwqzuu"}],
+        # the boards' stock names only (device_db); not the other TS110E the stock definition
+        # has. _TZ3210_jl1jvahv: an experimental board that zigbee-herdsman-converters has no
+        # definition of, so this one stands in for it
+        "fingerprint": [{"modelID": "TS110E", "manufacturerName": "_TZ3210_3mpwqzuu"},
+                        {"modelID": "TS110E", "manufacturerName": "_TZ3210_jl1jvahv"}],
         "exposes": ["stock exposes"],
     }]
+
+
+def test_the_experimental_boards_get_ota_on_their_stock_definitions_and_no_definition_of_their_own():
+    """The experimental TS110E names (device_db experimental: true): their stock definitions get
+    OTA for their one name each (the conversion is offered by the experimental index only);
+    converted, they report the tested board's names, so there is one converted definition."""
+    out = json.loads(run_node("""
+const pick = (model) => definitions.filter((d) => d.model === model && !d.extend)
+    .map((d) => ({vendor: d.vendor, ota: d.ota, exposes: d.exposes, zigbeeModel: d.zigbeeModel ?? null,
+                  names: d.fingerprint.map((f) => [f.modelID, f.manufacturerName])}));
+console.log(JSON.stringify({
+    g1: pick("TS110E_2gang_1"), qa: pick("QADZ2"),
+    converted: definitions.filter((d) => d.extend && (d.zigbeeModel ?? []).includes("TS110E-ZH-Z06"))
+        .map((d) => [d.vendor, d.model]),
+}));
+"""))
+    assert out["g1"] == [{"vendor": "Tuya", "ota": True, "exposes": ["stock exposes g1"], "zigbeeModel": None,
+                          "names": [["TS110E", "_TZ3210_wdexaypg"]]}]    # not the definition's other name
+    assert out["qa"] == [{"vendor": "QA", "ota": True, "exposes": ["stock exposes qa"], "zigbeeModel": None,
+                          "names": [["TS110E", "_TZ3210_tkkb1ym8"]]}]
+    assert out["converted"] == [["Tuya-custom", "TS110E_2gang_2"]]
 
 
 def test_the_stock_zdms16_1_gets_ota_for_its_own_names_only():

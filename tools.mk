@@ -6,6 +6,7 @@ help:
 	@echo "  Zigbee2MQTT:"
 	@echo "    clean_z2m_index        - Clear all Zigbee2MQTT OTA index files"
 	@echo "    merge_pinned_ota_index - Add the pinned entries (zigbee2mqtt/ota/pinned_*.json) to the index files"
+	@echo "    experimental_ota_index - Write the experimental index (the default one plus the experimental boards)"
 	@echo "    update_converters      - Generate Z2M converter files based on device database"
 	@echo "    freeze_ota_links       - Replace branch refs with commit hashes in OTA indices"
 	@echo ""
@@ -29,6 +30,7 @@ clean_z2m_index:
 	@echo "[]" > zigbee2mqtt/ota/index_end_device-FORCE.json
 	@echo "[]" > zigbee2mqtt/ota/index_router.json
 	@echo "[]" > zigbee2mqtt/ota/index_end_device.json
+	@echo "[]" > zigbee2mqtt/ota/index_router-EXPERIMENTAL.json
 
 # Add the pinned entries to the index files: images kept in the index for good (the 1 MB flash
 # map's transition build, board.mk TRANSITION=1), which clean_z2m_index empties with the rest.
@@ -39,6 +41,15 @@ merge_pinned_ota_index:
 		python3 helper_scripts/make_z2m_ota_index.py --pinned zigbee2mqtt/ota/pinned_$$t$$f.json \
 			zigbee2mqtt/ota/index_$$t$$f.json || exit 1; \
 	done; done
+
+# The experimental index: the default router index plus the conversion entries of the
+# experimental boards (device_db experimental: true: untested names that only this index offers
+# an image to; helper_scripts/make_z2m_ota_index.py --experimental). After everything that
+# writes the default index: the builds, the pinned merge, the links (freeze_ota_links or the
+# release assets). A user opts in by setting this file as Zigbee2MQTT's OTA index.
+experimental_ota_index:
+	@python3 helper_scripts/make_z2m_ota_index.py --experimental --db_file device_db.yaml \
+		zigbee2mqtt/ota/index_router.json zigbee2mqtt/ota/index_router-EXPERIMENTAL.json
 
 # Update Zigbee2MQTT converter files
 update_converters:

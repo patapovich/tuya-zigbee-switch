@@ -189,6 +189,10 @@
           "type": "boolean",
           "description": "No unit of this stock name has been converted yet. The OTA index offers its -from_tuya image in an entry of its own, with a warning (releaseNotes) and only for a stock file version stock_min_file_version..stock_max_file_version"
         },
+        "experimental": {
+          "type": "boolean",
+          "description": "An untested board that only the experimental OTA index offers the conversion to (zigbee2mqtt/ota/index_<type>-EXPERIMENTAL.json, helper_scripts/make_z2m_ota_index.py --experimental): the default index never lists its stock name for a -from_tuya image"
+        },
         "stock_min_file_version": {
           "type": "integer",
           "minimum": 0,
@@ -320,7 +324,7 @@
         "threads",
         "store"
       ],
-      "dependencies": {"untested": ["stock_min_file_version", "stock_max_file_version"]},
+      "dependencies": {"untested": ["stock_min_file_version", "stock_max_file_version"], "experimental": ["untested"]},
       "additionalProperties": false
     }
   },

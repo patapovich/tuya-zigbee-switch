@@ -146,6 +146,8 @@ jobs:
         git add bin/* zigbee2mqtt/* zha/* homed/* docs/supported_devices.md
         git diff --cached --quiet || git commit -m "Update firmware files, converters, quirks, extensions and supported devices list"
         make tools/freeze_ota_links
+        # the experimental index: the default one, its links frozen, plus the experimental boards
+        make tools/experimental_ota_index
         git add zigbee2mqtt/*
         git diff --cached --quiet || git commit -m "Freeze links in OTA index files"
         git push
@@ -188,6 +190,8 @@ jobs:
           --commit "$(git rev-parse HEAD)" --keep 10 --index-url "$INDEX_URL" --link "$CHANGELOG" \
           --link "The TS110E support: https://github.com/$GITHUB_REPOSITORY/blob/home-dimmer/docs/ts110e.md" \
           zigbee2mqtt/ota/index_router.json zigbee2mqtt/ota/index_router-FORCE.json
+        # again, from the default index with its links at the release assets
+        make tools/experimental_ota_index
         git add zigbee2mqtt/ota/*.json
         git diff --cached --quiet || git commit -m "Point OTA index files at the release assets"
         git push

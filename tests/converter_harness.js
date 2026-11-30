@@ -215,6 +215,17 @@ const fakes = {
                        {modelID: "TS110E", manufacturerName: "_TZ3210_3mpwqzuu"}],
          model: "TS110E_2gang_2", vendor: "Tuya", description: "2 channel dimmer",
          exposes: ["stock exposes"], fromZigbee: ["stock fz"], toZigbee: ["stock tz"]},
+        // an experimental board's stock definition (the same image as the TS110E above)
+        {fingerprint: [{modelID: "TS110E", manufacturerName: "_TZ3210_wdexaypg"},
+                       {modelID: "TS110E", manufacturerName: "_TZ3210_xxxxxxxx"}],
+         model: "TS110E_2gang_1", vendor: "Tuya", description: "2 channel dimmer (earlier)",
+         exposes: ["stock exposes g1"], fromZigbee: ["stock fz g1"], toZigbee: ["stock tz g1"]},
+    ]},
+    // another experimental board's stock definition (zigbee-herdsman-converters devices/qa.js)
+    "zigbee-herdsman-converters/devices/qa": {definitions: [
+        {fingerprint: [{modelID: "TS110E", manufacturerName: "_TZ3210_tkkb1ym8"}],
+         model: "QADZ2", vendor: "QA", description: "Dimmer 2 gang",
+         exposes: ["stock exposes qa"], fromZigbee: ["stock fz qa"], toZigbee: ["stock tz qa"]},
     ]},
     "zigbee-herdsman": {Zcl: {DataType: {BOOLEAN: 0x10, BITMAP8: 0x18, UINT8: 0x20, UINT16: 0x21, UINT32: 0x23, ENUM8: 0x30}}},
 };

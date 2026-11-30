@@ -59,9 +59,9 @@ console.log(JSON.stringify(h.fakeExtends(def)
 
 def test_other_boards_keep_their_settings_on_the_first_endpoint():
     """Only dimmer boards moved (ZDMS16-2, TS110E): every other board's device_config stays on
-    its first endpoint."""
+    its first endpoint. (TS110E_2gang_1 and QADZ2: stock definitions of experimental boards.)"""
     out = json.loads(run_node("""
-console.log(JSON.stringify(definitions.filter((d) => !["ZDMS16-2", "ZDMS16-1", "TS110E_2gang_2"].includes(d.model)).map((d) => {
+console.log(JSON.stringify(definitions.filter((d) => !["ZDMS16-2", "ZDMS16-1", "TS110E_2gang_2", "TS110E_2gang_1", "QADZ2"].includes(d.model)).map((d) => {
     const ext = h.fakeExtends(d);
     const first = Object.keys(ext.find((x) => x.fake === "deviceEndpoints").args.endpoints)[0];
     return [first, ext.find((x) => x.args?.name === "device_config")?.args.endpointName];

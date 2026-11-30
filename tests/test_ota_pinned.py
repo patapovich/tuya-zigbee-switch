@@ -99,7 +99,7 @@ def test_the_pinned_files_offer_nothing_to_an_untested_name():
     conversion is the normal build's from_tuya entry, with the warning and the version bounds)."""
     db = yaml.safe_load((ROOT / "device_db.yaml").read_text())
     untested = {b["stock_manufacturer_name"] for b in db.values() if b.get("untested")}
-    assert len(untested) == 8
+    assert len(untested) == 11     # 8 ZDMS16 names, 3 experimental TS110E names
     for name in ("pinned_router.json", "pinned_router-FORCE.json"):
         f = ROOT / "zigbee2mqtt" / "ota" / name
         if not f.exists():

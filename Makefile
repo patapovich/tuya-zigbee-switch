@@ -39,6 +39,7 @@ help:
 	@echo "  make tools/help                    - Show all available tools commands"
 	@echo "  make tools/clean_z2m_index         - Clear all Zigbee2MQTT OTA index files"
 	@echo "  make tools/merge_pinned_ota_index  - Add the pinned OTA entries to the index files"
+	@echo "  make tools/experimental_ota_index  - Write the experimental OTA index (opt-in, untested boards)"
 	@echo "  make tools/update_converters       - Generate Z2M converter files"
 	@echo "  make tools/update_zha_quirk        - Generate ZHA quirks file"
 	@echo "  make tools/update_homed_extension  - Generate HOMEd extensions file"

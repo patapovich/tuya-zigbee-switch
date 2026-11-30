@@ -445,6 +445,21 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
   build of another type, does not compile. A `flash_map: 1M` board may have no
   `transition_image_types` (a board on the 1 MB map from its first build).
 
+- **Experimental OTA index** (`zigbee2mqtt/ota/index_router-EXPERIMENTAL.json` on the build
+  branch): the default index plus the conversion for three TS110E names that look like the tested
+  `_TZ3210_3mpwqzuu` board but have never been converted or opened: `_TZ3210_tkkb1ym8` (QA QADZ2),
+  `_TZ3210_jl1jvahv` (EKF Connect sdsh-2g-zb) and `_TZ3210_wdexaypg`. The same image, offered only
+  to the stock version seen for each name (64, 64 and 65), with a warning as release notes. The
+  default index never lists them: nothing read over Zigbee proves a board, and other TS110E boards
+  ask for the same update. What is known, what to check first:
+  [ts110e.md](ts110e.md#other-names-experimental).
+  - device_db: `experimental: true` (with `untested`) on alias boards of the TS110E; no image and
+    no converted definition of their own (converted, they report the TS110E's names).
+  - The converter gives their stock definitions OTA (`QADZ2`, `TS110E_2gang_1`; `_TZ3210_jl1jvahv`
+    has none in zigbee-herdsman-converters and gets the `TS110E_2gang_2` one).
+  - `make tools/experimental_ota_index` (helper_scripts/make_z2m_ota_index.py --experimental)
+    writes the index from the default one, after its links are final.
+
 ## 1.1.3-d903f5ea (2026-11-24), carries Open Dimmer 2.2.8
 
 - Carries Open Dimmer 2.2.8.

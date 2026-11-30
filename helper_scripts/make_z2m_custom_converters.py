@@ -160,6 +160,11 @@ if __name__ == "__main__":
         # makes its image (db_twins.py)
         if not is_built(db, device):
             continue
+        # An experimental board is built as its tested board and reports that board's names
+        # once converted: that board's definition is its own. Only its stock definition gets
+        # OTA (stock_ota below).
+        if device.get("experimental"):
+            continue
 
         errors += [f"{board}: {error}" for error in dp_attribute_errors(device)]
 
