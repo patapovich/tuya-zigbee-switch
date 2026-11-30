@@ -377,6 +377,14 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
   - A stub that a test left running is stopped after the test (stubs of module or session
     fixtures are kept): they piled up to hundreds of processes in one full run and slowed the
     rest of it down.
+  - The virtual MCU's gesture tests read the gesture attribute before the press or release
+    (`press_g`, `release_g` in `test_hk_dimmer_od_features.py`): the stub runs on between two
+    commands, and on a loaded machine a gesture reported at once was out before the test's
+    first read (one failure in a full run with four workers; the firmware was right).
+- The fork's builds include the TS110E (ZH-Z06, `_TZ3210_3mpwqzuu`) from this build on: its
+  update and its conversion from the factory firmware (`-from_tuya`) are in the build branch's
+  index, and each build's files are a release `ts110e-3mpwqzuu-<build>`
+  ([ts110e.md](ts110e.md#converting-from-the-stock-firmware)).
 
 ## 1.1.3-d903f5ea (2026-11-24), carries Open Dimmer 2.2.8
 

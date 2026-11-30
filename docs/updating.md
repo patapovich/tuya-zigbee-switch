@@ -75,7 +75,45 @@ This page describes **converting** and **updating** supported devices **wireless
 (resets reporting and stuff?, keeps user binds and settings)
 12.   Re-do user settings if needed
 
-> *If your device is several versions behind, it will update directly to the latest version.*
+> *If your device is several versions behind, it will update directly to the latest version.*  
+> *One exception: an AVATTO ZDMS16-2 on a build before 1.2.0 takes two updates, see below.*
+
+### AVATTO ZDMS16-2: two updates to 1.2.0
+
+From 1.2.0 the ZDMS16-2's firmware lays the module's flash out in a new way (the Telink SDK's
+1 MB map), which gives the firmware more room. A module that runs a custom build before 1.2.0
+(1.1.3-...) gets there with **two updates**. It stays in the network and keeps its bindings,
+scenes, groups and settings: no pairing again.
+
+1. Do steps 1-8 above. The update that is offered first is the **transition build**
+   (`...-to1m.zigbee`, shown as `1.2.0-ebfc1d3d`).
+2. When the device is back, **Check** for updates again: now the current build is offered.
+   **Start** it.
+3. Do steps 9-12 above (the converter, interview, reconfigure).
+
+What to know before you start:
+
+- **It is one way.** A build before 1.2.0 cannot be installed over the air after the first
+  update; going back takes a wired flash ([flashing/](./flashing/)).
+- **Do the second update soon.** The transition build is only the step between: it has no
+  `mcu_flasher` (the install and bootloader update of the dimming MCU) and none of the features
+  that came with 1.2.0. An `mcu_flasher` job that was armed stays armed and goes on after the
+  second update.
+- **The first start-up after the first update does the move**: before it joins the network
+  again, the module copies its network, bindings and settings into the new layout, checks the
+  copy and only then erases the old one. A power cut in the middle is safe: it tries again at
+  the next start-up.
+- **To check the result**, read attribute `65376` (0xff60) of cluster `genBasic`, endpoint 1 (in
+  Zigbee2MQTT: the device's Dev console). The answer is a list of bytes. The second byte is
+  what this start-up did (`1`: it copied the old layout's data, `0`: nothing left to do, `4`: it
+  finished the clean-up) and the third what the module runs on (`1`: the data copied from the
+  old layout). Right after the first update a good answer looks like
+  `[1,1,1,1,207,22,0,0,5,67,0]`, later like `[1,0,1,1,0,0,0,0,4,0,0]`. A third byte of `3` or `4`
+  means the copy failed for good (after 8 and 10 attempts) and the module started without its
+  network (`3`: with its settings, `4`: empty): pair it again.
+- A module that runs the **stock firmware** is converted with one update, as before
+  ([Conversion](#conversion)).
+- The **TS110E** dimmer module keeps its layout: one update, as always.
 
 # OTA index
 

@@ -41,6 +41,11 @@ Please describe what you are working on, under ## Upcoming
     the Open Dimmer settings (dimming curve, fade and hold, per-channel power-on behaviour, wall
     switch gestures) follow the device option `open_dimmer_settings` (auto / show / hide; the
     old name `own_mcu_settings` still works)
+  - From 1.2.0 on the 1 MB flash layout (the Telink SDK's 1 MB map: a 256 KB slot for the
+    firmware instead of 208 KB). A module on a custom build before 1.2.0 gets there with two
+    updates and keeps its network, bindings and settings:
+    [updating.md](updating.md#avatto-zdms16-2-two-updates-to-120). A module on the stock
+    firmware is converted with one update, as before
 - **Tuya TS110E 2-gang dimmer module** (`_TZ3210_3mpwqzuu`, ZT3L + ZH-Z06): converted by OTA
   from stock, the factory dimming MCU (HK32F030M) is kept. It only takes level frames on a
   one-way UART, so the module runs a virtual Tuya dimmer MCU (`HK` token, `hk_dimmer.c`): the
