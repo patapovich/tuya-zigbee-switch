@@ -325,22 +325,38 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
   at the window's end, as the Toggle would have done it. A Toggle that switches the light on acts
   at once, and a second one within 500 ms takes it to full instead of off. After a double tap the
   next Toggle starts again (a third tap is a first one). On, Off and the level commands are not
-  delayed; one of them in the window, any off of the light (the wall switch's, a countdown's, a
-  Move's at the bottom) or, with Open Dimmer, a wall switch gesture in the normal mode ends the
-  window and drops a waiting off (in the detached mode the gestures are left alone: they may be the
-  very Toggles of a binding to the light). Stop does not end it, and with the factory MCU a wall
-  switch hold does not either (only its off). An On or a level command also ends the window of a
-  Toggle's on, so a hub that adapts the light as it comes on (such as Adaptive Lighting) can turn a
-  double tap from off into an on, then an off 0.5 s after the second tap. 500 ms: Open Dimmer's own
-  tap gap is 400 ms, plus the radio's and the switch's timing. With it on, every Toggle that
-  switches the light off acts 0.5 s later, also a toggle from Home Assistant or Zigbee2MQTT. A
-  write drops any bit above the two; a stored value with one is no value of this build's: both off.
+  delayed; one of them in the window drops a waiting off, and any off of the light (the wall
+  switch's, a countdown's, a Move's at the bottom) or, with Open Dimmer, a wall switch gesture in
+  the normal mode ends the window (in the detached mode the gestures are left alone: they may be
+  the very Toggles of a binding to the light). Stop does not end it, and with the factory MCU a
+  wall switch hold does not either (only its off). An On or a level command leaves the window of a
+  Toggle's on open (it still ends 500 ms after the Toggle), so a hub that adapts the light as it
+  comes on (such as Adaptive Lighting) does not turn a double tap from off into an on and an off
+  0.5 s after the second tap. 500 ms: Open Dimmer's own tap gap is 400 ms, plus the radio's and
+  the switch's timing. With it on, every Toggle that switches the light off acts 0.5 s later,
+  also a toggle from Home Assistant or Zigbee2MQTT. A write drops any bit above the two; a stored
+  value with one is no value of this build's: both off.
 - Zigbee2MQTT: `level_move_rate` (a switch's) says levels per second; it said steps per ms.
 - Docs: the conversion steps ([updating.md](updating.md#conversion), [ts110e.md](ts110e.md))
   warn about Tuya's boot loader: a power cut during the copy it makes right after the transfer
   of a conversion can make it write over the module's whole 1 MB flash, its identity,
   calibration and keys too. Keep the power on until the module is back.
+- The version is 1.2.0 (was 1.1.3). Bench builds of the 1 MB map with 1.1.3 file versions (up
+  to 0x11033125) are on modules, and a module is offered only a higher file version: every build
+  from here on is 0x1200xxxx. A test fails for a tree that has a 1 MB map board and a lower
+  VERSION (a merge that takes the version from elsewhere).
+- `-from_tuya` files are checked against the factory firmware's real staging address too: the
+  ZDMS16-2's and the TS110E's factory firmware stores the conversion image at 0x70000, not at
+  the SDK's default 0x77000 that the check knew. No byte of the image may read as an NV sector
+  header where the conversion leaves it; the images built so far pass at both.
+- The Telink builds take the Basic cluster's date code from the build (`BUILD_DATE=YYYYMMDD`,
+  today by default) as one constant read at run time. From the compiler's `__DATE__` the digits
+  were folded into the code: its size changed with the day and moved
+  everything linked after it, so an image rebuilt on another day was not the image that was
+  tested. Now two builds of one commit differ in the 8 date bytes only.
 - Tests only (no change in the image):
+  - `test_nv_migrate.py`: the conversion from the factory firmware with the normal 1 MB build
+    as one chain on one flash (fresh map, the take of the factory network, second start-up).
   - `test_dimmer_follow.py`'s helper `setup()` is `set_follow()`: pytest 7 called a module's
     `setup` as its nose-style module hook (12 errors in the release chain, whose runner has
     pytest 7).

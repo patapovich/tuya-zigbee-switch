@@ -84,7 +84,7 @@ Assistant or Zigbee2MQTT. On, Off and the level commands act at once as before. 
 within the 0.5 s, any off of the light (also the wall switch's or a countdown's) or, with Open
 Dimmer, a gesture of the wall switch in the normal `switch_mode` drops a waiting off. A Stop does
 not, and with the factory MCU a wall switch hold does not either (only its off does). An On or a
-level command also ends the window that a Toggle's on opened, so the next Toggle is a first one.
-A hub that sets the light right after it comes on (such as Adaptive Lighting's adapt on turn-on)
-can thus turn a double tap from off into an on, and an off 0.5 s after the second tap. 0.5 s is
-Open Dimmer's own tap gap (0.4 s) with room for the radio and the switch.
+level command leaves the 0.5 s that a Toggle's on opened as they are: a hub that sets the light
+right after it comes on (such as Adaptive Lighting's adapt on turn-on) does not get in the way of
+a double tap from off. An off of the light ends them. 0.5 s is Open Dimmer's own tap gap (0.4 s)
+with room for the radio and the switch.

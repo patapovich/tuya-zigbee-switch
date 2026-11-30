@@ -50,6 +50,28 @@
 
 /* ---- Public artifacts ---- */
 
+#ifdef BUILD_DATE_STR
+
+/* The build gives the date ("YYYYMMDD", src/telink/Makefile BUILD_DATE): the digits are read
+ * from one constant at run time, so the code is the same on every day and a rebuild of the same
+ * source differs in these 8 bytes only. From __DATE__ (below) the compiler folds the digits into
+ * the code: its size changes with the date and everything linked after it moves. The volatile
+ * pointer keeps the compiler from folding this constant as well (tc32-gcc folds a const volatile
+ * array). */
+static inline void zb_build_date_init(char *dest) {
+    static const char    date[9] = BUILD_DATE_STR;
+    const char *volatile p       = date;
+    const char *         src     = p;
+    int i;
+
+    dest[0] = 8;               /* Length */
+    for (i = 0; i < 8; i++) {
+        dest[1 + i] = src[i];
+    }
+}
+
+#else
+
 /* Function to initialize build date at runtime - works with any compiler */
 static inline void zb_build_date_init(char *dest) {
     dest[0] = 8;               /* Length */
@@ -62,6 +84,8 @@ static inline void zb_build_date_init(char *dest) {
     dest[7] = DAY_TENS_CHAR;   /* Day tens */
     dest[8] = DAY_ONES_CHAR;   /* Day ones */
 }
+
+#endif
 
 /* Static buffer that gets initialized once */
 static char ZB_BUILD_DATE_YYYYMMDD[9] = { 0 };

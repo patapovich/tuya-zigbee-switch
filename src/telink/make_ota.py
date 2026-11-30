@@ -26,10 +26,12 @@ STARTUP_FLAG = b"KNLT"
 STARTUP_FLAG_ADDRS = (0x8008, 0x20008)
 
 # A from_tuya file (--from-tuya): the conversion from the factory firmware. Its OTA client stages
-# the image at 0x77000 (Telink's bootloader mode on 1 MB flash, proj/drivers/drv_nv.h), its
-# bootloader copies it to 0x8000, and ensure_correct_ota_scheme() copies that to 0x40000; nothing
-# erases the first two copies.
-FROM_TUYA_COPIES = (0x77000, 0x8000, 0x40000)
+# the image at 0x70000 (read from the factory firmware of the ZDMS16-2 and the TS110E: Tuya's
+# build is bootloader mode with its own staging base; 0x77000 is the SDK's default for that mode
+# on 1 MB flash, proj/drivers/drv_nv.h, and is checked too for a factory firmware that keeps it),
+# its bootloader copies it to 0x8000, and ensure_correct_ota_scheme() copies that to 0x40000;
+# nothing erases the first two copies.
+FROM_TUYA_COPIES = (0x70000, 0x77000, 0x8000, 0x40000)
 # That last copy overwrites its own unread source above 0x38000 (an SWS-only brick): a from_tuya
 # file stays below 0x37000, 4 KB of margin (src/telink/Makefile FROM_TUYA_OTA_MAX, the same).
 FROM_TUYA_MAX = 0x37000

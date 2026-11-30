@@ -980,11 +980,12 @@ static void dimmer_cluster_ramp_step(void *arg) {
  * Toggle in it goes to full and the off never happens, else the off comes at the end, as the
  * Toggle would have done it. A Toggle that switches the light on acts at once; a second one in
  * its window goes to full instead of off. After a double tap the next Toggle starts again.
- * On, Off, the level commands (not Stop: it changes nothing a Toggle waits for), any off
- * (dimmer_set_on(): the wall switch's, the countdown's, a Move's at the bottom) and, with Open
- * Dimmer, any gesture of the wall switch in the normal mode end a window: a waiting off is
- * dropped, the newer command (or the wall switch) has the say. A Move that runs when the Toggle
- * comes goes on until the off (as the Toggle's off would stop it then). */
+ * On, Off and the level commands (not Stop: it changes nothing a Toggle waits for) drop a waiting
+ * off: the newer command has the say. They leave the window of a Toggle's on open
+ * (dimmer_remote_tap_command()). Any off (dimmer_set_on(): a command's, the wall switch's, the
+ * countdown's, a Move's at the bottom) and, with Open Dimmer, any gesture of the wall switch in
+ * the normal mode end either window. A Move that runs when the Toggle comes goes on until the
+ * off (as the Toggle's off would stop it then). */
 
 static hal_zigbee_cmd_result_t dimmer_cluster_level_callback(zigbee_dimmer_cluster *cluster,
                                                              uint8_t command_id,
@@ -1001,6 +1002,16 @@ static void dimmer_remote_tap_due(void *arg) {
     cluster->remote_tap = DIMMER_REMOTE_TAP_NONE;
     dimmer_send_time(cluster, DIMMER_TIME_NONE);
     dimmer_turn_off(cluster);
+}
+
+/* A command from the network that is no Toggle (On, Off, a level command): a waiting off is
+ * dropped. The window of a Toggle's on stays open: a hub that adapts the light right after it
+ * came on (an On or a level from e.g. Adaptive Lighting) would else make the second tap of a
+ * double tap from off a first one, whose off comes 0.5 s later. An off ends that window
+ * (dimmer_set_on()); its length is counted from the Toggle, a command does not make it longer. */
+static void dimmer_remote_tap_command(zigbee_dimmer_cluster *cluster) {
+    if (cluster->remote_tap == DIMMER_REMOTE_TAP_OFF)
+        dimmer_remote_tap_end(cluster);
 }
 
 /* A Toggle: 1 when it is taken here (a waiting off, or full), 0 when it acts as ever (the
@@ -1077,7 +1088,7 @@ static hal_zigbee_cmd_result_t dimmer_cluster_callback(zigbee_dimmer_cluster *cl
 
 #ifdef DIMMER_REMOTE_HOLD
     if (command_id != ZCL_CMD_ONOFF_TOGGLE)
-        dimmer_remote_tap_end(cluster); /* On, Off: a waiting off is dropped */
+        dimmer_remote_tap_command(cluster); /* On, Off: a waiting off is dropped */
 #endif
 
     switch (command_id) {
@@ -1138,7 +1149,7 @@ static hal_zigbee_cmd_result_t dimmer_cluster_level_callback(zigbee_dimmer_clust
 
         uint8_t with_onoff = command_id == ZCL_CMD_LEVEL_MOVE_TO_LEVEL_WITH_ON_OFF;
 #ifdef DIMMER_REMOTE_HOLD
-        dimmer_remote_tap_end(cluster); /* a level command: a waiting off is dropped */
+        dimmer_remote_tap_command(cluster); /* a level command: a waiting off is dropped */
 #endif
         dimmer_stop_move(cluster);
         if (with_onoff || cluster->on)
@@ -1174,7 +1185,7 @@ static hal_zigbee_cmd_result_t dimmer_cluster_level_callback(zigbee_dimmer_clust
         uint8_t up         = payload[0] == ZCL_LEVEL_MOVE_UP;
 
 #ifdef DIMMER_REMOTE_HOLD
-        dimmer_remote_tap_end(cluster); /* a level command: a waiting off is dropped */
+        dimmer_remote_tap_command(cluster); /* a level command: a waiting off is dropped */
 
         /* A remote's hold like the wall switch's (0xff13): the dimmer picks the way, the
          * sender's is not used (from off: on at the minimum and up, with OnOff). Not for a
@@ -1231,7 +1242,7 @@ static hal_zigbee_cmd_result_t dimmer_cluster_level_callback(zigbee_dimmer_clust
         int base = cluster->current_level;
 
 #ifdef DIMMER_REMOTE_HOLD
-        dimmer_remote_tap_end(cluster); /* a level command: a waiting off is dropped */
+        dimmer_remote_tap_command(cluster); /* a level command: a waiting off is dropped */
 #endif
         dimmer_stop_move(cluster);
         if (!cluster->on && !with_onoff) {

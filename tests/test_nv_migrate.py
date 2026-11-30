@@ -198,6 +198,11 @@ def rig_take(build_dir):
 
 
 @pytest.fixture(scope="module")
+def rig_later_take(build_dir):
+    return Rig(h.build(build_dir, transition=False, take=True))
+
+
+@pytest.fixture(scope="module")
 def rig_take_debug(build_dir):
     return Rig(h.build(build_dir, transition=True, debug=True, take=True))
 
@@ -1298,6 +1303,35 @@ def test_t19_later_builds_fresh_without_done_and_the_old_areas_only_looked_at(ri
     assert r.boot() == 0 and r.diag()["result"] == h.R_TRUSTED
     assert r.counters()["writes"] == 0 and r.counters()["erases"] == 0
     assert r.counters()["old_reads"] == 0
+
+
+def test_t19_a_stock_unit_straight_to_a_later_build_fresh_then_the_take(rig_later_take):
+    """The conversion from the factory firmware with the normal 1 MB build (its from_tuya file),
+    the whole chain on one flash: FRESH (the factory firmware's staging of the conversion image
+    lies over the new area), the W4c take writes the factory network into the blank 1 MB-map NV,
+    zb_init keeps it, and the second start-up trusts the map and writes nothing. T10/T11 run the
+    same on the transition build."""
+    import stock_nv_take_host as t
+    r = rig_later_take
+    stock_unit(r, 124)
+    info = factory_nv(r)
+    factory = r.get(0xD8000, 0x18000)
+    img = r.image()
+    assert r.boot() == 0 and r.diag()["result"] == h.R_FRESH
+    assert not r.diag()["flags"] & h.F_OLD_LIVE and r.counters()["violations"] == 0
+    check_fresh(r, img)
+    assert r.lib.h_take().contents.result == t.TAKEN
+    assert r.read(False, 0, 1, len(info)) == info           # in the 1 MB map's NV
+    assert r.get(t.MARKER_ADDR, 4) == struct.pack("<I", t.MARKER_MAGIC)
+    assert r.get(0xD8000, 0x18000) == factory               # the factory NV never written
+    assert r.get(0, 0x80000) == img[:0x80000]               # nor the old areas
+    r.lib.h_zb_init()
+    assert r.read(False, 0, 1, len(info)) == info           # no reset at zb_init
+    r.lib.h_zero()
+    assert r.boot() == 0 and r.diag()["result"] == h.R_TRUSTED
+    assert r.counters()["old_reads"] == 0
+    assert r.lib.h_take().contents.result == t.OWN_NETWORK
+    assert r.counters()["writes"] == 0 and r.counters()["erases"] == 0
 
 
 def test_t19_a_later_build_on_a_512k_map_unit_keeps_its_nv_and_says_so(rig, rig_later):

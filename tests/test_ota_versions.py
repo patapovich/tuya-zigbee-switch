@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 CHECK = ROOT / "helper_scripts" / "check_ota_versions.py"
@@ -98,3 +99,18 @@ def test_known_versions_of_the_own_type_are_strict(tmp_path):
     res = run("--file-version", "0x11033122", *args)
     assert res.returncode == 1 and "is not above 0x11033122 (KNOWN_OTA_VERSIONS)" in res.stderr
     assert run("--file-version", "0x11033123", *args).returncode == 0
+
+
+# --- the VERSION floor of a tree with a 1 MB map board ----------------------------------------
+
+def test_a_tree_with_a_1m_map_board_is_version_1_2_0_or_above():
+    """Bench builds of the 1 MB map with VERSION 1.1.3 file versions (0x1103312x) are on units.
+    A build's default file version is VERSION + the depth from main (board.mk), and CI states no
+    known versions before the transition is pinned: only VERSION >= 1.2.0 keeps every build of
+    this tree above them. A merge that takes a lower VERSION from elsewhere must fail here."""
+    db = yaml.safe_load((ROOT / "device_db.yaml").read_text())
+    boards = sorted(name for name, dev in db.items()
+                    if isinstance(dev, dict) and dev.get("flash_map") == "1M")
+    assert boards, "no flash_map 1M board: drop this test with the map"
+    version = tuple(int(x) for x in (ROOT / "VERSION").read_text().strip().split("."))
+    assert version >= (1, 2, 0), f"VERSION {version} with 1 MB map boards {boards}"

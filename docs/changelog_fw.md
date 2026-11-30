@@ -308,10 +308,11 @@ Please describe what you are working on, under ## Upcoming
   in 0.4 s, as the wall switch's double tap for its bound lights): a Toggle that would switch the
   light off waits 500 ms for a second one, else its off comes then; a Toggle that switches the
   light on acts at once, and a second one within 500 ms goes to full instead of off. After a
-  double tap the next Toggle starts again. On, Off, the level commands, any off of the light and
-  Open Dimmer's wall switch gestures in the normal mode end the window and drop a waiting off;
-  Stop does not. As an On or a level command also ends the window of a Toggle's on, a hub that
-  adapts the light as it comes on can turn a double tap from off into an on and an off. For a
+  double tap the next Toggle starts again. On, Off and the level commands drop a waiting off;
+  any off of the light and Open Dimmer's wall switch gestures in the normal mode end the window;
+  Stop does not. An On or a level command leaves the window of a Toggle's on open, so a hub that
+  adapts the light as it comes on (such as Adaptive Lighting) does not break a double tap from
+  off. For a
   switch that sends one Toggle per tap (this firmware's in the momentary mode with `action_mode`
   toggle_simple, the default). With it on, every Toggle that switches the light off acts 0.5 s
   later, also one from Home Assistant or Zigbee2MQTT. Z2M: two settings on the one attribute; a

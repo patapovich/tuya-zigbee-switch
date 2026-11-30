@@ -7,8 +7,10 @@ dimmer_cluster.c, dimmer_remote_hold.h): the ZDMS16-2's normal build on the 1 MB
   there for the lights bound to it) and the off never happens; else the off comes at the end;
 - a Toggle that switches the light on acts at once; a second one within 500 ms: full, not off;
 - after a double tap the next Toggle starts again (a third tap is a first one);
-- On, Off and the level commands (not Stop) and the wall switch (its off, with Open Dimmer any
-  gesture in the normal mode) end a window: a waiting off is dropped.
+- On, Off and the level commands (not Stop) drop a waiting off; they leave the window of a
+  Toggle's on open (a hub that adapts the light as it comes on must not break a double tap from
+  off); any off of the light and the wall switch (with Open Dimmer any gesture in the normal
+  mode) end either window.
 
 Here: the bits and their NV; the windows in the stub (built with every feature, so with it), on
 two channels at once and with both bits on one channel; the module's writes to Open Dimmer (the
@@ -395,23 +397,69 @@ def test_a_command_in_a_waiting_offs_window(lit, cluster, cmd, payload, now, lat
     assert state(lit) == later
 
 
-@pytest.mark.parametrize("cluster, cmd, payload, now", [
-    (ONOFF, ON, b"", (1, 100)),
-    (LEVEL, MOVE_TO_LEVEL, bytes([150, 0, 0]), (1, 150)),
-], ids=["on", "move_to_level"])
-def test_a_command_in_an_ons_window_ends_it(tap, cluster, cmd, payload, now):
-    """The next Toggle, still within 500 ms of the on, is a first one: its off waits, no full."""
+def from_off(tap) -> None:
     lit_at(tap, 100)
     tap.call_zigbee_cmd(1, ONOFF, OFF)
     tap.step_time(1000)
+
+
+@pytest.mark.parametrize("cluster, cmd, payload", [
+    (ONOFF, ON, b""),
+    (ONOFF, ON_WITH_RECALL_GLOBAL_SCENE, b""),
+    (ONOFF, ON_WITH_TIMED_OFF, bytes([0]) + (300).to_bytes(2, "little") + bytes(2)),
+    (LEVEL, MOVE_TO_LEVEL, bytes([150, 0, 0])),
+    (LEVEL, MOVE_TO_LEVEL_WITH_ONOFF, bytes([180, 5, 0])),          # as a hub adapts a light
+    (LEVEL, STEP, bytes([0, 20, 0, 0])),
+    (LEVEL, MOVE, bytes([0, 10])),
+], ids=["on", "on_with_recall_global_scene", "on_with_timed_off", "move_to_level",
+        "move_to_level_with_onoff", "step", "move"])
+def test_a_command_that_leaves_the_light_on_keeps_an_ons_window_open(tap, cluster, cmd, payload):
+    """A hub that sets the light right after it came on (Adaptive Lighting's adapt on turn-on):
+    the second tap, within 500 ms of the first, still goes to full, and no off follows."""
+    from_off(tap)
     toggle(tap)
     tap.step_time(100)
     tap.call_zigbee_cmd(1, cluster, cmd, payload)
     tap.step_time(100)
     toggle(tap)
-    assert state(tap) == now
+    assert state(tap) == (1, 254)
+    tap.step_time(2000)
+    assert state(tap) == (1, 254)
+
+
+def test_a_command_does_not_make_an_ons_window_longer(tap):
+    """The window is counted from the Toggle: 500 ms after it the next Toggle is a first one,
+    whose off waits, whatever came in between."""
+    from_off(tap)
+    toggle(tap)
+    tap.step_time(WINDOW_MS - 100)
+    tap.call_zigbee_cmd(1, LEVEL, MOVE_TO_LEVEL_WITH_ONOFF, bytes([180, 0, 0]))
+    tap.step_time(100)
+    toggle(tap)
+    assert state(tap) == (1, 180)
     tap.step_time(WINDOW_MS)
-    assert state(tap) == (0, now[1])
+    assert state(tap) == (0, 180)
+
+
+@pytest.mark.parametrize("cluster, cmd, payload", [
+    (ONOFF, OFF, b""),
+    (ONOFF, OFF_WITH_EFFECT, bytes([0, 0])),
+    (LEVEL, MOVE_TO_LEVEL_WITH_ONOFF, bytes([0, 0, 0])),
+], ids=["off", "off_with_effect", "move_to_level_with_onoff_0"])
+def test_an_off_in_an_ons_window_ends_it(tap, cluster, cmd, payload):
+    """The next Toggle, still within 500 ms of the first, is a first one from off: on at once at
+    the level as ever, not full. That on opens a window of its own."""
+    from_off(tap)
+    toggle(tap)
+    tap.step_time(100)
+    tap.call_zigbee_cmd(1, cluster, cmd, payload)
+    assert state(tap) == (0, 100)
+    tap.step_time(100)
+    toggle(tap)
+    assert state(tap) == (1, 100)
+    tap.step_time(100)
+    toggle(tap)
+    assert state(tap) == (1, 254)
 
 
 def test_a_toggle_after_an_off_command_starts_again(lit):
@@ -671,7 +719,7 @@ console.log(JSON.stringify({
                   "Assistant or Zigbee2MQTT", "action mode toggle_simple",
                   "any off of the light (also the wall switch's) or an Open Dimmer wall switch "
                   "gesture in the normal mode within the 0.5 s drops a waiting off",
-                  "also ends the window of a toggle's on", "Off (default)",
+                  "leaves the window of a toggle's on open", "Off (default)",
                   "Module builds on the 1 MB flash map"):
         assert words in x["description"], words
 

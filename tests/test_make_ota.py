@@ -12,7 +12,7 @@
   ensure_ota_scheme.c read it there at every start-up from either slot).
 - --from-tuya: below 0x37000 whatever --max-size says, no start-up flag at offset 0x18008 (the
   copy at 0x8000 that stays in slot 0x0) and no NV sector header where the conversion leaves the
-  image (0x77000, 0x8000, 0x40000) at a sector start of a map the firmware reads."""
+  image (0x70000, 0x77000, 0x8000, 0x40000) at a sector start of a map the firmware reads."""
 import ctypes
 import importlib.util
 import random
@@ -249,11 +249,16 @@ PLACES = [
     (0x80000 - 0x77000, 0x80000, 0, ("1M",)),         # 1 MB map ZB_INFO
     (0x8C000 - 0x77000, 0x8C000, 6, ("1M",)),         # 1 MB map APP
     (0x92000 - 0x77000, 0x92000, 7, ("1M",)),         # its key pairs' 2nd (16 KB) sector
+    (0x7A000 - 0x70000, 0x7A000, 6, ("512K", "1M")),  # the same sectors, the factory firmware's
+    (0x7E000 - 0x70000, 0x7E000, 7, ("512K", "1M")),  # real staging at 0x70000 (ZDMS16-2, TS110E)
+    (0x80000 - 0x70000, 0x80000, 0, ("1M",)),
+    (0x8C000 - 0x70000, 0x8C000, 6, ("1M",)),
+    (0x92000 - 0x70000, 0x92000, 7, ("1M",)),
 ]
 
 
 @pytest.mark.parametrize("offset, addr, module, maps", PLACES,
-                         ids=[f"0x{p[1]:X}" for p in PLACES])
+                         ids=[f"0x{p[1]:X}-from-0x{p[1] - p[0]:X}" for p in PLACES])
 @pytest.mark.parametrize("flash_map", ["512K", "1M"])
 def test_from_tuya_refuses_a_sector_header_where_the_firmware_reads_one(tmp_path, offset, addr,
                                                                         module, maps, flash_map):
@@ -272,11 +277,18 @@ def test_from_tuya_refuses_a_sector_header_where_the_firmware_reads_one(tmp_path
 
 
 @pytest.mark.parametrize("offset", [0x34000 - 0x8000 + 4, 0x34000 - 0x8000 + 0x800,
-                                    0x80000 - 0x77000 - 0x1000 + 0x10])
+                                    0x80000 - 0x77000 - 0x1000 + 0x10,
+                                    0x80000 - 0x70000 + 4, 0x7A000 - 0x70000 - 0x800])
 def test_from_tuya_takes_a_header_pattern_away_from_a_sector_start(tmp_path, offset):
     data = with_bytes(0x36000, offset, header(0x5A5A, 0))
     result, out = run_data(tmp_path, data, LIMIT_1M, from_tuya="1M")
     assert result.exit_code == 0, result.output
+
+
+def test_the_factory_staging_base_is_checked():
+    # the factory firmware of the ZDMS16-2 and the TS110E stages at 0x70000; the SDK's default
+    # 0x77000 stays checked as well
+    assert {0x70000, 0x77000, 0x8000, 0x40000} == set(M.FROM_TUYA_COPIES)
 
 
 # --- a normal 1 MB-map file: its bytes where it is staged, over the 512 KB map's NV ----------

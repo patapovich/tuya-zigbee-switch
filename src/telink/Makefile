@@ -8,6 +8,9 @@ SRC_DIR := $(PROJECT_ROOT)/src
 
 # Version and board configuration
 VERSION_STR ?= "0.0.0"
+# The Basic cluster's dateCode (src/zigbee/build_date.h), "YYYYMMDD": given from here so that the
+# code does not depend on the day of the build (BUILD_DATE=... rebuilds another day's image).
+BUILD_DATE ?= $(shell date +%Y%m%d)
 FILE_VERSION ?= 0
 NVM_MIGRATIONS_VERSION ?= $(shell cat ../../NVM_MIGRATIONS_VERSION 2>/dev/null || echo "1")
 
@@ -98,6 +101,7 @@ ASM_FLAGS := \
 # Device definitions
 DEVICE_DEFS := \
     -DVERSION_STR="$(VERSION_STR)" \
+	-DBUILD_DATE_STR=\"$(BUILD_DATE)\" \
 	-DFILE_VERSION=$(FILE_VERSION) \
 	-DNVM_MIGRATIONS_VERSION=$(NVM_MIGRATIONS_VERSION) \
 	-DDEFAULT_CONFIG="$(CONFIG_STR)" \

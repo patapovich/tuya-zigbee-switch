@@ -10,7 +10,7 @@
  * 0x34000..0x40000 and 0x7A000..0x80000. Whether the NV at 0x80000 is this firmware's is told by
  * an append-only log of one 32-bit word per record, outside every NV module: the second half of
  * the sector at 0xFD000 (CFG_PRE_INSTALL_CODE's, which nothing reads or writes; blank at the
- * factory, outside the factory firmware's OTA staging at 0x77000..), the magic first. The log is
+ * factory, outside the factory firmware's OTA staging at 0x70000..), the magic first. The log is
  * never erased but at its first use, when it holds neither the magic nor a record (foreign data).
  *
  * A record is tag (8 bits, exactly 4 of them ones) << 24 | p (12 bits) << 12 | ~p (12 bits). A
