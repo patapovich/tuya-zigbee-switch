@@ -144,8 +144,9 @@ endif
 # link key check, Mgmt_Rtg_rsp and the downlink hint (below), as the board's 512 KB-map builds
 # did. Its normal build on the 1 MB map (up to the from_tuya cap 0x37000) has them, as every
 # other router has, and bound remotes like the wall switch (DIMMER_REMOTE_HOLD,
-# zigbee/dimmer_remote_hold.h: the remote hold and the remote double tap), which no other build
-# has. Every other board: empty.
+# zigbee/dimmer_remote_hold.h: the remote hold and the remote double tap), which the dimmer
+# builds with room have: that one and the HK builds (the TS110E, below). Every other board:
+# empty.
 ROOM_512K :=
 ifneq ($(SECONDARY_MCU_IMAGE),)
 ifneq ($(FLASH_MAP),1M)
@@ -157,6 +158,11 @@ endif
 ifeq ($(ROOM_512K),)
 	DEVICE_DEFS := $(DEVICE_DEFS) -DDIMMER_REMOTE_HOLD
 endif
+endif
+# The HK builds (the TS110E's virtual MCU, on the 512 KB map with room for it): bound remotes like
+# the wall switch too.
+ifneq ($(HK_DIMMER),)
+	DEVICE_DEFS := $(DEVICE_DEFS) -DDIMMER_REMOTE_HOLD
 endif
 ifeq ($(DEBUG), 1)
 	DEVICE_DEFS := $(DEVICE_DEFS) -DUART_PRINTF_MODE=1

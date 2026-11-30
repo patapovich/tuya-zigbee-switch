@@ -288,9 +288,9 @@ Please describe what you are working on, under ## Upcoming
 - Builds of a tree that differs from its commit in what goes into the image (files under
   `src/`, the board database, `board.mk`, `VERSION`, `NVM_MIGRATIONS_VERSION`) get a `+` after
   the hash in the build id (`swBuildId`) and the file names
-- ZDMS16-2: `remote_hold_like_wall_switch` per channel (bit 0 of Level Control 0xff13, NV; off
-  by default), in the normal builds on the 1 MB flash map (see
-  [changelog_home_dimmer.md](changelog_home_dimmer.md)). On, the hold of a remote or a switch
+- ZDMS16-2 and TS110E: `remote_hold_like_wall_switch` per channel (bit 0 of Level Control
+  0xff13, NV; off by default), in the ZDMS16-2's normal builds on the 1 MB flash map and in the
+  TS110E's builds (see [changelog_home_dimmer.md](changelog_home_dimmer.md)). On, the hold of a remote or a switch
   bound to the channel (a Move or Move with On/Off) goes the way the module picks, as Open Dimmer
   picks its wall switch hold's: a Move with On/Off from off comes on at the minimum and goes up;
   at or near the minimum up, at or near the maximum down; the other way within 2 s of the last
@@ -300,17 +300,18 @@ Please describe what you are working on, under ## Upcoming
   sender's way. A Move again within 0.5 s of a hold's start, before its Stop (a switch bound to
   the light and to a group of it), keeps that hold's way. For a switch with one button for both
   ways, whose holds only alternate up and down; off, a remote with separate up and down buttons
-  keeps the way it sends. Z2M: shown with the Open Dimmer settings (Open Dimmer 2.2 or later, or
-  `open_dimmer_settings: show`), read at configure
-- ZDMS16-2: `remote_double_tap` per channel (bit 1 of the same Level Control 0xff13, the same NV;
-  off by default), in the same builds (see [changelog_home_dimmer.md](changelog_home_dimmer.md)).
+  keeps the way it sends. Z2M: on the ZDMS16-2 shown with the Open Dimmer settings (Open Dimmer
+  2.2 or later, or `open_dimmer_settings: show`), on the TS110E always; read at configure (a unit
+  paired before: after a Reconfigure)
+- ZDMS16-2 and TS110E: `remote_double_tap` per channel (bit 1 of the same Level Control 0xff13,
+  the same NV; off by default), in the same builds (see [changelog_home_dimmer.md](changelog_home_dimmer.md)).
   On, two Toggles from the network within 500 ms take the light to full (MoveToLevelWithOnOff 254
   in 0.4 s, as the wall switch's double tap for its bound lights): a Toggle that would switch the
   light off waits 500 ms for a second one, else its off comes then; a Toggle that switches the
   light on acts at once, and a second one within 500 ms goes to full instead of off. After a
   double tap the next Toggle starts again. On, Off and the level commands drop a waiting off;
-  any off of the light and Open Dimmer's wall switch gestures in the normal mode end the window;
-  Stop does not. An On or a level command leaves the window of a Toggle's on open, so a hub that
+  any off of the light and the wall switch's gestures in the normal mode (Open Dimmer's, the
+  TS110E's) end the window; Stop does not. An On or a level command leaves the window of a Toggle's on open, so a hub that
   adapts the light as it comes on (such as Adaptive Lighting) does not break a double tap from
   off. For a
   switch that sends one Toggle per tap (this firmware's in the momentary mode with `action_mode`

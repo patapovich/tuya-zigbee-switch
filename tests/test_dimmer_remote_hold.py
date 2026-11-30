@@ -1,7 +1,8 @@
 """A remote's hold like the wall switch's (DIMMER_REMOTE_HOLD, src/zigbee/dimmer_remote_hold.h and
 dimmer_cluster.c; bit 0 of Level Control 0xff13 per dimmer, NV items 74..77, which bit 1 shares
 with the remote double tap, test_dimmer_remote_tap.py): the ZDMS16-2's normal build on the 1 MB
-map only. Off (the default): a network Move goes the sender's way and a Move with
+map and the TS110E's build (on its virtual MCU: test_hk_remote.py). Off (the default): a
+network Move goes the sender's way and a Move with
 On/Off down turns the light off at the bottom, as ZCL says and as before. On: the dimmer picks
 the way as Open Dimmer picks its wall switch hold's (open-dimmer src/dimmer.c
 dimmer_hold_begin(), without its learnt level bands) and a move down stops at the minimum with
@@ -15,9 +16,10 @@ Here:
   timed move, a hold soon after the last one, a copy of a hold's Move, an off between, per
   channel, NV across a restart, a unit without the item (as the 1 MB map's transition leaves it:
   it copies the NV as it is and no build before writes the item);
-- the build: the flag in the ZDMS16-2's normal build only, every use of it behind the flag;
-- the converter: shown where the attribute is (the ZDMS16-2, as its Open Dimmer settings), its
-  write, its report and its read at configure."""
+- the build: the flag in the ZDMS16-2's normal build and the TS110E's only, every use of it
+  behind the flag;
+- the converter: shown where the attribute is (the ZDMS16-2, as its Open Dimmer settings; the
+  TS110E, always), its write, its report and its read at configure."""
 import ctypes
 import json
 import re
@@ -389,10 +391,11 @@ def test_a_unit_without_the_item_starts_with_it_off():
         assert setting(Device(proc)) == 0
 
 
-def test_not_on_the_virtual_mcus_channels():
-    """The TS110E's build has no remote hold (no DIMMER_REMOTE_HOLD); the stub's every-feature
-    build leaves it off the virtual MCU's channels too, so their tables are the TS110E's
-    (test_zcl_tables.py)."""
+def test_not_on_the_virtual_mcus_channels_of_the_every_feature_stub():
+    """The TS110E's build has it (test_hk_remote.py, on a stub built as that build). This stub,
+    built with every feature (the virtual MCU and the carried MCU image, which no board has
+    together), leaves it off the virtual MCU's channels: the TS110E's config would count 129
+    attributes of 128 here (test_zcl_tables.py)."""
     from test_zcl_tables import boards, dp_config_of
     board = boards()["MODULE_TUYA_TS110E_3MPWQZUU"]
     with StubProc(device_config=board["config_str"], dp_config=dp_config_of(board)) as proc:
@@ -416,10 +419,10 @@ BUILDS = {   # board.mk's variables of each kind of build (test_mgmt_rtg_rsp.py'
 
 @pytest.mark.parametrize("board", BUILDS)
 @pytest.mark.parametrize("mcu_dump", ["0", "1"])
-def test_the_flag_only_in_the_zdms16_2_normal_build(board, mcu_dump):
+def test_the_flag_in_the_zdms16_2_normal_build_and_the_ts110e_only(board, mcu_dump):
     from test_tclk_check import make_vars
     v = make_vars(**BUILDS[board], MCU_DUMP=mcu_dump)
-    assert ("-DDIMMER_REMOTE_HOLD" in v["DEVICE_DEFS"]) == (board == "zdms16_2")
+    assert v["DEVICE_DEFS"].count("-DDIMMER_REMOTE_HOLD") == (board in ("zdms16_2", "ts110e"))
 
 
 FLAG_NAMES = re.compile(r"\b(remote_hold_\w+|remote_local\w*|remote_tap\w*|"
@@ -471,8 +474,8 @@ def test_the_flag_scan_itself():
 
 def test_every_use_is_behind_the_flag():
     """The struct, the attribute table, the NV item and the code (the remote double tap's too): a
-    build without the flag (the transition, the TS110E, every other board) compiles as before and
-    never writes items 74..77."""
+    build without the flag (the transition, every board that is no dimmer of these two) compiles
+    as before and never writes items 74..77."""
     # (DIMMER_REMOTE_HOLD_ATTRS is 0 without the flag: the level table's count, as before)
     for path in (SRC / "zigbee" / "dimmer_cluster.c", SRC / "zigbee" / "dimmer_cluster.h"):
         assert outside_the_flag(path.read_text()) == [], path.name
@@ -490,14 +493,15 @@ def test_the_transitions_copy_knows_no_item_id():
 
 # --- the converter -----------------------------------------------------------------------------
 
-def test_the_converter_shows_it_on_the_zdms16_2_only():
+def test_the_converter_shows_it_on_the_zdms16_2_and_the_ts110e_only():
     from generated_converter import run_node
     from test_converter_own_mcu import ZDMS
     out = json.loads(run_node(ZDMS + """
 const ver = (v) => { const d = h.device(); d.getEndpoint(1).clusters.genBasic.attributes[0xff12] = v; return d; };
 const ts = definitions.find((d) => d.model === "TS110E_2gang_2");
 const names = (d, dev) => d.extend.filter((x) => !x.fake).flatMap((x) => x.exposes ?? [])
-    .flatMap((x) => (typeof x === "function" ? x(dev, {}) : [x])).map((x) => x.name);
+    .flatMap((x) => (typeof x === "function" ? x(dev, {}) : [x]))
+    .map((x) => `${x.name}${x.endpoint ? "_" + x.endpoint : ""}`);
 const ex = def.extend.filter((x) => !x.fake).flatMap((x) => x.exposes ?? [])
     .flatMap((x) => (typeof x === "function" ? x(ver("2.2.8 own"), {}) : [x]))
     .filter((x) => x.name === "remote_hold_like_wall_switch");
@@ -505,7 +509,12 @@ console.log(JSON.stringify({
     od: shown(ver("2.2.8 own")).filter((n) => n.startsWith("remote_hold")),
     stock: shown(ver("1.0.7")).filter((n) => n.startsWith("remote_hold")),
     show: shown(ver("1.0.7"), {open_dimmer_settings: "show"}).filter((n) => n.startsWith("remote_hold")),
-    ts110e: names(ts, ver("2.2.8 own")).filter((n) => n.startsWith("remote_hold")),
+    ts110e: names(ts, ver("1.0.0")).filter((n) => n.startsWith("remote_hold")),
+    others: definitions.filter((d) => d.extend && d.model !== def.model && d !== ts)
+        .flatMap((d) => names(d, ver("2.2.8 own"))).filter((n) => n.startsWith("remote_")),
+    tsText: ts.extend.filter((x) => !x.fake).flatMap((x) => x.exposes ?? [])
+        .flatMap((x) => (typeof x === "function" ? x(ver("1.0.0"), {}) : [x]))
+        .filter((x) => x.name === "remote_hold_like_wall_switch").map((x) => x.description),
     expose: ex.map((x) => ({type: x.type, access: x.access, label: x.label, category: x.category,
                             on: x.value_on, off: x.value_off, description: x.description})),
 }));
@@ -513,7 +522,12 @@ console.log(JSON.stringify({
     assert out["od"] == out["show"] == ["remote_hold_like_wall_switch_l1",
                                         "remote_hold_like_wall_switch_l2"]
     assert out["stock"] == []                  # a stock MCU's entities stay as they were
-    assert out["ts110e"] == []                 # no such attribute in its build
+    assert out["ts110e"] == out["od"]          # the TS110E: always (its virtual MCU's version)
+    assert out["others"] == []                 # no other model's build has the attribute
+    assert len(out["tsText"]) == 2
+    for text in out["tsText"]:
+        assert "Firmware 1.2.0 and newer; an older build refuses it" in text
+        assert "1 MB flash map" not in text
     assert len(out["expose"]) == 2
     x = out["expose"][0]
     assert (x["type"], x["access"], x["category"], x["on"], x["off"]) == \

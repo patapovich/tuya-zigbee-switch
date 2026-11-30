@@ -1427,14 +1427,15 @@ const romasku = {
         });
     },
     // Bound remotes like the wall switch (Level Control 0xff13, kept by the module; builds of the
-    // ZDMS16-2 on the 1 MB map, from the one after the transition): two settings, one bit each,
-    // bit 0 the remote hold, bit 1 the remote double tap. A write reads the value first and keeps
-    // the other bit; without an answer to that read nothing is written. The module does them with
-    // any MCU; shown as the Open Dimmer settings (a stock MCU's entities stay as they were;
-    // open_dimmer_settings show shows them there too). An older build refuses the read and the
-    // write.
-    dimmerRemoteBit: (expose, endpointName, bit) => romasku.dimmerOwnAttr({
+    // ZDMS16-2 on the 1 MB map, from the one after the transition, and of the TS110E from 1.2.0):
+    // two settings, one bit each, bit 0 the remote hold, bit 1 the remote double tap. A write
+    // reads the value first and keeps the other bit; without an answer to that read nothing is
+    // written. The module does them with any MCU; on the ZDMS16-2 shown as the Open Dimmer
+    // settings (a stock MCU's entities stay as they were; open_dimmer_settings show shows them
+    // there too), on the TS110E always (hk). An older build refuses the read and the write.
+    dimmerRemoteBit: (expose, endpointName, bit, hk = false) => romasku.dimmerOwnAttr({
         expose, endpointName, cluster: "genLevelCtrl", attr: {ID: 0xff13}, type: Zcl.DataType.BITMAP8,
+        always: hk,
         fromValue: (v) => (Number(v) & bit) !== 0,
         toValue: (value) => {
             if (value === true || value === "ON" || value === "true") return bit;
@@ -1451,22 +1452,22 @@ const romasku = {
     // The remote hold (bit 0): a Move or Move with On/Off of a remote or switch bound to the
     // channel goes the way the module picks, as Open Dimmer picks its wall switch hold's, and
     // down it stops at the minimum with the light on.
-    dimmerRemoteHoldLocal: (endpointName) => {
+    dimmerRemoteHoldLocal: (endpointName, hk = false) => {
         const expose = e.binary("remote_hold_like_wall_switch", ea.ALL, true, false).withEndpoint(endpointName)
             .withLabel("Remote hold like the wall switch")
-            .withDescription("For a switch or remote bound to this light that has one button for both ways (its hold only alternates up and down): its hold works like the wall switch's. The light picks the way: a hold with on/off from off comes on at the minimum and goes up; at or near the minimum up, at or near the maximum down; the other way when the hold starts within 2 s of the last one's end; else towards the far end. Down it stops at the minimum and stays on. Its release stops it, the speed is the remote's. Off (default): the light goes the way the remote sends, and a move down with on/off turns the light off at the bottom. Leave it off for a remote with separate up and down buttons. Module builds on the 1 MB flash map; an older build refuses it")
+            .withDescription("For a switch or remote bound to this light that has one button for both ways (its hold only alternates up and down): its hold works like the wall switch's. The light picks the way: a hold with on/off from off comes on at the minimum and goes up; at or near the minimum up, at or near the maximum down; the other way when the hold starts within 2 s of the last one's end; else towards the far end. Down it stops at the minimum and stays on. Its release stops it, the speed is the remote's. Off (default): the light goes the way the remote sends, and a move down with on/off turns the light off at the bottom. Leave it off for a remote with separate up and down buttons. " + (hk ? "Firmware 1.2.0 and newer" : "Module builds on the 1 MB flash map") + "; an older build refuses it")
             .withCategory("config");
-        return romasku.dimmerRemoteBit(expose, endpointName, 0x01);
+        return romasku.dimmerRemoteBit(expose, endpointName, 0x01, hk);
     },
     // The remote double tap (bit 1): two Toggles of a remote or switch bound to the channel within
     // 0.5 s take the light to full, as the wall switch's double tap. A Toggle that would switch
     // the light off waits that long.
-    dimmerRemoteDoubleTap: (endpointName) => {
+    dimmerRemoteDoubleTap: (endpointName, hk = false) => {
         const expose = e.binary("remote_double_tap", ea.ALL, true, false).withEndpoint(endpointName)
             .withLabel("Remote double tap to full")
-            .withDescription("For a switch or remote bound to this light that sends a toggle per tap (e.g. this firmware's switch in momentary mode with action mode toggle_simple): a double tap takes the light to full, as the wall switch's double tap. A toggle that switches the light off waits 0.5 s for a second one; a second toggle within 0.5 s takes the light to full instead, and it stays on. A toggle that switches the light on acts at once; a second one within 0.5 s takes it to full instead of off. After a double tap the next toggle starts again. With it on, every toggle that switches the light off acts 0.5 s later, also one from Home Assistant or Zigbee2MQTT. On, off and level commands act at once. One of them, any off of the light (also the wall switch's) or an Open Dimmer wall switch gesture in the normal mode within the 0.5 s drops a waiting off. An on or level command leaves the window of a toggle's on open, so a hub that adapts the light as it comes on (e.g. Adaptive Lighting) does not break a double tap from off. Off (default): a toggle acts at once. Module builds on the 1 MB flash map; an older build refuses it")
+            .withDescription("For a switch or remote bound to this light that sends a toggle per tap (e.g. this firmware's switch in momentary mode with action mode toggle_simple): a double tap takes the light to full, as the wall switch's double tap. A toggle that switches the light off waits 0.5 s for a second one; a second toggle within 0.5 s takes the light to full instead, and it stays on. A toggle that switches the light on acts at once; a second one within 0.5 s takes it to full instead of off. After a double tap the next toggle starts again. With it on, every toggle that switches the light off acts 0.5 s later, also one from Home Assistant or Zigbee2MQTT. On, off and level commands act at once. One of them, any off of the light (also the wall switch's) or " + (hk ? "a" : "an Open Dimmer") + " wall switch gesture in the normal mode within the 0.5 s drops a waiting off. An on or level command leaves the window of a toggle's on open, so a hub that adapts the light as it comes on (e.g. Adaptive Lighting) does not break a double tap from off. Off (default): a toggle acts at once. " + (hk ? "Firmware 1.2.0 and newer" : "Module builds on the 1 MB flash map") + "; an older build refuses it")
             .withCategory("config");
-        return romasku.dimmerRemoteBit(expose, endpointName, 0x02);
+        return romasku.dimmerRemoteBit(expose, endpointName, 0x02, hk);
     },
     // Start boost (Open Dimmer 2.2.0, DP 168 / 169): coming on from dark at full that long.
     // Shown in seconds like the other times; the attribute is in ms (the MCU keeps steps of 50).
@@ -2142,6 +2143,8 @@ const definitions = [
             romasku.dimmerExecuteIfOff("{{dimmerName}}", true),
             romasku.dimmerOnLevelLocal("{{dimmerName}}", true),
             romasku.dimmerBrightnessFadeTime("{{dimmerName}}", true),
+            romasku.dimmerRemoteHoldLocal("{{dimmerName}}", true),
+            romasku.dimmerRemoteDoubleTap("{{dimmerName}}", true),
             {% if device.dimmer_only %}
             romasku.dimmerBindSetting("bind_mode", "{{dimmerName}}", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
                 "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint {{ loop.index + device.dimmerNames|length }}): auto (default) = mirror in the normal switch_mode, remote in detached; off = nothing; mirror = they follow the wall switch (on, off, a momentary switch's hold) and the module button; remote = only the wall switch's gestures drive them (single and press: toggle, hold: move, its release: stop, double / triple: their actions), in the normal switch_mode while the channel acts as before", true),
@@ -2437,6 +2440,8 @@ const definitions = [
                                             ["genLevelCtrl", ["startUpCurrentLevel"]], ["lightingBallastCfg", [0xff10, 0xff11]],
                                             // (a read of their own: a build before them refuses it, not the one above)
                                             ["lightingBallastCfg", [0xff13, 0xff14]],
+                                            // (as that: both remote settings, builds from 1.2.0)
+                                            ["genLevelCtrl", [0xff13]],
                                             ["genOnOffSwitchCfg", [0xff15, 0xff16]]{% if device.dimmer_only %},
                                             ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]]{% if device.dimmerNames|length > 1 %},
                                             ["genOnOffSwitchCfg", [0xff17, 0xff18, 0xff19]]{% endif %}{% endif %}{% endif %}]) {

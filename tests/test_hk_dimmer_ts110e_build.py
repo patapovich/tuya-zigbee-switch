@@ -1,6 +1,7 @@
 """The HK tests again on a stub built with the TS110E's flags: DIMMER_ONLY (with it the scenes and
-the wall switch's bindings) and HK_DIMMER, without SECONDARY_MCU_IMAGE (and without the stub's MCU
-dump and the ZDMS16-2's remote hold, DIMMER_REMOTE_HOLD). The stub of the other tests is built with
+the wall switch's bindings), HK_DIMMER and DIMMER_REMOTE_HOLD (bound remotes like the wall switch:
+test_hk_remote.py runs on this build), without SECONDARY_MCU_IMAGE (and without the stub's MCU
+dump). The stub of the other tests is built with
 SECONDARY_MCU_IMAGE as well, so a path the virtual MCU needs that sits in an Open Dimmer block of
 the image builds only (dimmer_cluster.c: DIMMER_OD_PATHS, not SECONDARY_MCU_IMAGE) would pass there
 and be missing on the TS110E.
@@ -29,7 +30,7 @@ import test_hk_dimmer_od_paths
 import test_hk_dimmer_od_switch
 
 ROOT = Path(__file__).resolve().parent.parent
-FLAGS = "EXTRA_CFLAGS=-DDIMMER_ONLY -USECONDARY_MCU_IMAGE -UMCU_FLASHER_DUMP -UDIMMER_REMOTE_HOLD"
+FLAGS = "EXTRA_CFLAGS=-DDIMMER_ONLY -USECONDARY_MCU_IMAGE -UMCU_FLASHER_DUMP"
 
 # All of test_hk_dimmer.py (but for the two that read the debug counters), of
 # test_hk_dimmer_od_paths.py, test_hk_dimmer_od_features.py (Open Dimmer 2.2.0's settings: their
@@ -104,7 +105,8 @@ def test_the_ts110e_build_fits_the_zcl_tables(ts110e_stub, monkeypatch, tmp_path
     """Its own layout (the other stub's has Open Dimmer's custom curve attribute too): per dimmer
     endpoint Identify and Multistate Input (the gestures), the 2.2.0 settings' attributes and
     2.2.8's lamp compensation, long press from off and double tap, the start boost's level and
-    fade (lightingBallastCfg 0xff13 / 0xff14); on Basic the custom curves, the slow zones, the NWK
+    fade (lightingBallastCfg 0xff13 / 0xff14), bound remotes like the wall switch (Level Control
+    0xff13); on Basic the custom curves, the slow zones, the NWK
     command security and the restart exception (0xff5c); within the Telink HAL's tables, with
     room left."""
     from test_hk_dimmer import TS110E, TS110E_DP_CONFIG
@@ -112,7 +114,7 @@ def test_the_ts110e_build_fits_the_zcl_tables(ts110e_stub, monkeypatch, tmp_path
     monkeypatch.setenv("STUB_DEVICE", ts110e_stub)
     got = counts(tmp_path, TS110E, TS110E_DP_CONFIG)
     assert got == {"endpoints": (4, 8), "in_clusters": (17, 32), "out_clusters": (7, 32),
-                   "zcl_clusters": (24, 32), "attributes": (112, 128)}
+                   "zcl_clusters": (24, 32), "attributes": (114, 128)}
 
 
 # ---- the converter against this build's ZCL tables ------------------------------------------

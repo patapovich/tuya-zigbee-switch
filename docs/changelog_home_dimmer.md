@@ -291,8 +291,8 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
   boost and its fade; a lit hold that begins in the fade starts where the boost goes. A unit
   paired before shows them after a Reconfigure (a build before them refuses the read). Not on
   the ZDMS16-2: its boost is Open Dimmer's, which has no such setting yet.
-- A remote's hold like the wall switch's, in the normal builds on the 1 MB map:
-  `remote_hold_like_wall_switch` per channel (bit 0 of Level Control 0xff13, NV items 74..77; off
+- A remote's hold like the wall switch's, in the ZDMS16-2's normal builds on the 1 MB map and in
+  the TS110E's builds: `remote_hold_like_wall_switch` per channel (bit 0 of Level Control 0xff13, NV items 74..77; off
   by default). On, a Move or Move with On/Off from the network (the hold of a remote or a switch
   bound to the channel) goes the way the module picks, as Open Dimmer picks its wall switch
   hold's: a Move with On/Off from off comes on at the minimum and goes up; at or near the minimum
@@ -307,11 +307,13 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
   button for both ways, whose holds only alternate up and down (this firmware's own switches do,
   starting up): its hold no longer goes up first from a bright light, and a hold down no longer
   turns the light off. Leave it off for a remote with separate up and down buttons: it needs the
-  sender's way. The module does it with any MCU. Zigbee2MQTT shows it with the Open Dimmer
-  settings (Open Dimmer 2.2 or later, or `open_dimmer_settings: show`), and configure reads it (a
-  unit configured before: after a Reconfigure); a build without it (on the 512 KB map, or the
-  transition) refuses the read and the write. A unit that comes through the transition has it
-  off: the transition copies the NV as it is, and no build before writes those items.
+  sender's way. The module does it with any MCU. Zigbee2MQTT shows it on the ZDMS16-2 with the
+  Open Dimmer settings (Open Dimmer 2.2 or later, or `open_dimmer_settings: show`) and on the
+  TS110E always, and configure reads it (a unit configured before: after a Reconfigure); a build
+  without it (the ZDMS16-2's on the 512 KB map or its transition, a TS110E build before this
+  one) refuses the read and the write. A unit that comes through the transition, or a TS110E
+  updated from an earlier build, has it off: the NV stays as it is, and no build before writes
+  those items.
 - A remote's double tap to full, in the same builds: `remote_double_tap` per channel (bit 1 of the
   same Level Control 0xff13, BITMAP8, and the same NV items 74..77; off by default: a Toggle acts
   at once, as before). One attribute for both settings: the debug normal build's attribute table is
@@ -328,14 +330,23 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
   delayed; one of them in the window drops a waiting off, and any off of the light (the wall
   switch's, a countdown's, a Move's at the bottom) or, with Open Dimmer, a wall switch gesture in
   the normal mode ends the window (in the detached mode the gestures are left alone: they may be
-  the very Toggles of a binding to the light). Stop does not end it, and with the factory MCU a
-  wall switch hold does not either (only its off). An On or a level command leaves the window of a
+  the very Toggles of a binding to the light; the TS110E's wall switch gestures count as Open
+  Dimmer's). Stop does not end it, and with the ZDMS16-2's factory MCU a wall switch hold does
+  not either (only its off). An On or a level command leaves the window of a
   Toggle's on open (it still ends 500 ms after the Toggle), so a hub that adapts the light as it
   comes on (such as Adaptive Lighting) does not turn a double tap from off into an on and an off
   0.5 s after the second tap. 500 ms: Open Dimmer's own tap gap is 400 ms, plus the radio's and
   the switch's timing. With it on, every Toggle that switches the light off acts 0.5 s later,
   also a toggle from Home Assistant or Zigbee2MQTT. A write drops any bit above the two; a stored
   value with one is no value of this build's: both off.
+- TS110E: both settings above (`remote_hold_like_wall_switch`, `remote_double_tap`) are in its
+  build too, on both channels, with its own fades in the frames to the dimming MCU (the double
+  tap's full in 0.4 s, a waiting off's fade-out at the window's end). Its attribute table is at
+  114 of 128 with them, and the image is 756 bytes larger (about 12 KB of the 512 KB map's slot
+  left). The stub's every-feature build, which has the virtual MCU and the carried MCU image
+  together as no board has, leaves the attribute off the virtual MCU's channels: the TS110E's
+  config would count 129 attributes of 128 there. Tests: tests/test_hk_remote.py on a stub built
+  with the TS110E's flags.
 - Zigbee2MQTT: `level_move_rate` (a switch's) says levels per second; it said steps per ms.
 - Docs: the conversion steps ([updating.md](updating.md#conversion), [ts110e.md](ts110e.md))
   warn about Tuya's boot loader: a power cut during the copy it makes right after the transfer

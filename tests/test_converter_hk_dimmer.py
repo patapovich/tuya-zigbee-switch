@@ -130,6 +130,8 @@ def test_configure_reads_every_setting_the_ts110e_shows():
             f"read {ep}:lightingBallastCfg:ff10+ff11",            # start_boost, lamp_compensation
             f"read {ep}:lightingBallastCfg:ff13+ff14",            # start_boost_level / _fade: a
                                                                   # build before them refuses it
+            f"read {ep}:genLevelCtrl:ff13",                       # the remote settings (1.2.0),
+                                                                  # likewise
             f"read {ep}:genOnOffSwitchCfg:ff15+ff16",             # long_press_from_off,
                                                                   # double_tap_full
             f"read {ep}:genOnOffSwitchCfg:ff12+ff13+ff14",        # the wall switch's bindings

@@ -190,6 +190,9 @@ TS110E_EXTENDS = [
         f"romasku.dimmerExecuteIfOff({ch})",
         f"romasku.dimmerOnLevelLocal({ch})",
         f"romasku.dimmerBrightnessFadeTime({ch})",
+        # bound remotes like the wall switch (1.2.0): two new entities, none lost
+        f"romasku.dimmerRemoteHoldLocal({ch})",
+        f"romasku.dimmerRemoteDoubleTap({ch})",
         f"romasku.dimmerBindSetting(bind_mode, {ch}, auto, off, mirror, remote)",
         f"romasku.dimmerBindSetting(double_press_action, {ch}, none, full, off, scene_1, scene_2)",
         f"romasku.dimmerBindSetting(triple_press_action, {ch}, none, full, off, scene_1, scene_2)",

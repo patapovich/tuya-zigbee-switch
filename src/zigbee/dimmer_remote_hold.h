@@ -4,8 +4,9 @@
 #include <stdint.h>
 
 /* Bound remotes like the wall switch (DIMMER_REMOTE_HOLD builds, the ZDMS16-2's normal build on
- * the 1 MB map: Level Control 0xff13 per dimmer, NV-kept, zigbee/dimmer_cluster.c). Two opt-in
- * settings, one bit each (both off by default: ZCL as before):
+ * the 1 MB map and the HK builds (the TS110E): Level Control 0xff13 per dimmer, NV-kept,
+ * zigbee/dimmer_cluster.c). Two opt-in settings, one bit each (both off by default: ZCL as
+ * before):
  *  - the remote hold (bit 0): a Move or Move with On/Off from the network goes the way the dimmer
  *    picks, as Open Dimmer picks the way of its wall switch hold (open-dimmer src/dimmer.c
  *    dimmer_hold_begin(), without the ways it learns per level band), and a move down stops at

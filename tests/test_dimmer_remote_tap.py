@@ -1,7 +1,8 @@
 """The remote double tap (DIMMER_REMOTE_HOLD builds: bit 1 of Level Control 0xff13 per dimmer, NV
 items 74..77, next to the remote hold's bit 0, test_dimmer_remote_hold.py; src/zigbee/
-dimmer_cluster.c, dimmer_remote_hold.h): the ZDMS16-2's normal build on the 1 MB map only. Off
-(the default): a Toggle acts at once, as before. On, for the Toggles from the network:
+dimmer_cluster.c, dimmer_remote_hold.h): the ZDMS16-2's normal build on the 1 MB map and the
+TS110E's build (on its virtual MCU: test_hk_remote.py). Off (the default): a Toggle acts at
+once, as before. On, for the Toggles from the network:
 - a Toggle that would switch the light off waits 500 ms: a second Toggle in that window takes
   the light to full (MoveToLevelWithOnOff 254 in 0.4 s, as the wall switch's double tap goes
   there for the lights bound to it) and the off never happens; else the off comes at the end;
@@ -684,14 +685,15 @@ def _bits_set() -> str:
 BITS_SET = _bits_set()
 
 
-def test_the_converter_shows_both_keys_on_the_zdms16_2_only():
+def test_the_converter_shows_both_keys_on_the_zdms16_2_and_the_ts110e():
     from generated_converter import run_node
     from test_converter_own_mcu import ZDMS
     out = json.loads(run_node(ZDMS + """
 const ver = (v) => { const d = h.device(); d.getEndpoint(1).clusters.genBasic.attributes[0xff12] = v; return d; };
 const ts = definitions.find((d) => d.model === "TS110E_2gang_2");
 const names = (d, dev) => d.extend.filter((x) => !x.fake).flatMap((x) => x.exposes ?? [])
-    .flatMap((x) => (typeof x === "function" ? x(dev, {}) : [x])).map((x) => x.name);
+    .flatMap((x) => (typeof x === "function" ? x(dev, {}) : [x]))
+    .map((x) => `${x.name}${x.endpoint ? "_" + x.endpoint : ""}`);
 const ex = def.extend.filter((x) => !x.fake).flatMap((x) => x.exposes ?? [])
     .flatMap((x) => (typeof x === "function" ? x(ver("2.2.8 own"), {}) : [x]))
     .filter((x) => x.name === "remote_double_tap");
@@ -700,14 +702,23 @@ console.log(JSON.stringify({
     od: shown(ver("2.2.8 own")).filter(remote),
     stock: shown(ver("1.0.7")).filter(remote),
     show: shown(ver("1.0.7"), {open_dimmer_settings: "show"}).filter(remote),
-    ts110e: names(ts, ver("2.2.8 own")).filter(remote),
+    ts110e: names(ts, ver("1.0.0")).filter(remote),
+    tsText: ts.extend.filter((x) => !x.fake).flatMap((x) => x.exposes ?? [])
+        .flatMap((x) => (typeof x === "function" ? x(ver("1.0.0"), {}) : [x]))
+        .filter((x) => x.name === "remote_double_tap").map((x) => x.description),
     expose: ex.map((x) => ({type: x.type, access: x.access, label: x.label, category: x.category,
                             on: x.value_on, off: x.value_off, description: x.description})),
 }));
 """))
     assert out["od"] == out["show"] == ["remote_hold_like_wall_switch_l1", "remote_double_tap_l1",
                                         "remote_hold_like_wall_switch_l2", "remote_double_tap_l2"]
-    assert out["stock"] == [] and out["ts110e"] == []
+    assert out["stock"] == []
+    assert out["ts110e"] == out["od"]          # the TS110E: always
+    assert len(out["tsText"]) == 2
+    for text in out["tsText"]:                 # its wall switch is the module's own, no Open Dimmer
+        assert "or a wall switch gesture in the normal mode within the 0.5 s" in text
+        assert "Open Dimmer" not in text and "1 MB flash map" not in text
+        assert "Firmware 1.2.0 and newer; an older build refuses it" in text
     assert len(out["expose"]) == 2
     x = out["expose"][0]
     assert (x["type"], x["access"], x["category"], x["on"], x["off"]) == \

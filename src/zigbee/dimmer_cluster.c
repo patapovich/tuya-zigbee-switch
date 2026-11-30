@@ -2167,11 +2167,15 @@ static hal_zigbee_cmd_result_t dimmer_cluster_identify_callback_trampoline(
 #define DIMMER_BALLAST_ATTRS    (2 + DIMMER_OD_ATTRS + DIMMER_OD228_ATTRS + DIMMER_CUSTOM_ATTRS)
 #define DIMMER_SWITCH_ATTRS     (1 + 2 * DIMMER_OD_ATTRS + 2 * DIMMER_OD228_ATTRS)
 
-/* A remote's hold like the wall switch's (Level Control 0xff13) after those: DIMMER_REMOTE_HOLD
- * builds (the ZDMS16-2's normal builds); not on the virtual MCU's channels of the stub's
- * every-feature build (the TS110E's build has none). */
-#ifdef DIMMER_REMOTE_HOLD
+/* Bound remotes like the wall switch (Level Control 0xff13) after those: DIMMER_REMOTE_HOLD
+ * builds (the ZDMS16-2's normal builds on the 1 MB map and the HK builds). Not on the virtual
+ * MCU's channels of a build that has the virtual MCU and carries an MCU image as well: no board
+ * builds that, only the stub's every-feature build, where the TS110E's config would count 129
+ * attributes of 128 with them (tests/test_hk_remote.py builds the stub as the TS110E's build). */
+#if defined(DIMMER_REMOTE_HOLD) && defined(HK_DIMMER) && defined(SECONDARY_MCU_IMAGE)
 #define DIMMER_REMOTE_HOLD_ATTRS(cluster)    (dimmer_hk(cluster) ? 0 : 1)
+#elif defined(DIMMER_REMOTE_HOLD)
+#define DIMMER_REMOTE_HOLD_ATTRS(cluster)    1
 #else
 #define DIMMER_REMOTE_HOLD_ATTRS(cluster)    0
 #endif
