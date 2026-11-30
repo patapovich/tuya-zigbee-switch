@@ -584,6 +584,8 @@ const romasku = {
     // hk: a ZH-Z06 dimmer (TS110E), whose config must keep its HK token: without it the module
     // sends Tuya frames to the factory dimming MCU, which takes level frames only (the light
     // stops working, with no error), and its wall switches, button and LED are not read.
+    // hk = 3: a one-channel board of that family, whose token has three pins (no S2); its
+    // build takes no other form.
     deviceConfig: (name, endpointName, hk = false) =>
         text({
             name,
@@ -598,7 +600,7 @@ const romasku = {
             validate: (value) => {
                 assertString(value);
                 if (hk && !value.split(";").slice(2).some((part) => part.startsWith("HK"))) {
-                    throw new Error("Keep the HK token (e.g. HKB4C0C3C2): without it the dimming MCU gets frames it does not take and the light stops working. A config split with device_config_ext: the HK token in this part");
+                    throw new Error(`Keep the HK token (e.g. ${hk === 3 ? "HKB4C3C2" : "HKB4C0C3C2"}): without it the dimming MCU gets frames it does not take and the light stops working. A config split with device_config_ext: the HK token in this part`);
                 }
                 
                 const validatePin = (pin) => {
@@ -663,14 +665,18 @@ const romasku = {
                         }
                     } else if (part.startsWith('HK')) {
                         // ZH-Z06 dimmers (TS110E): wall switches, button and LED of the
-                        // virtual MCU, HK<s1><s2><button><led>, e.g. HKB4C0C3C2
-                        if (part.length != 10) {
+                        // virtual MCU, HK<s1><s2><button><led>, e.g. HKB4C0C3C2; a one-channel
+                        // board's (hk = 3): HK<s1><button><led>, e.g. HKB4C3C2
+                        if (hk === 3) {
+                            if (part.length != 8) {
+                                throw new Error(`Dimmer pins ${part} are invalid. This one-channel board uses HK<s1><button><led>, e.g. HKB4C3C2 (its firmware takes no other form: the light would stop working)`);
+                            }
+                        } else if (part.length != 10) {
                             throw new Error(`Dimmer pins ${part} are invalid. Use HK<s1><s2><button><led>, e.g. HKB4C0C3C2`);
                         }
-                        validatePin(part.slice(2,4));
-                        validatePin(part.slice(4,6));
-                        validatePin(part.slice(6,8));
-                        validatePin(part.slice(8,10));
+                        for (let i = 2; i < part.length; i += 2) {
+                            validatePin(part.slice(i, i + 2));
+                        }
                     } else if (part[0] == 'W') {
                         // UART pins towards the secondary MCU: W<tx><rx>
                         validatePin(part.slice(1,3));
@@ -2187,7 +2193,7 @@ const definitions = [
             {% if device.has_dedicated_net_led %}
             romasku.networkIndicator("network_led"),
             {% endif%}
-            romasku.deviceConfig("device_config"{% if device.hk_dimmer %}, undefined, true{% endif %}),
+            romasku.deviceConfig("device_config"{% if device.hk_dimmer %}, undefined, {{ "3" if device.hk_channels == 1 else "true" }}{% endif %}),
             romasku.deviceConfigExt("device_config_ext"),
             {% if device.dp_relay_cnt > 0 %}romasku.dpConfig("dp_config"),
             {% endif %}
@@ -2214,12 +2220,21 @@ const definitions = [
             }
             {% elif device.hk_dimmer and device.dimmer_only and device.dimmerNames %}
             {% set bind_endpoint = 2 * (device.dimmerNames | length) %}
+            {% if device.dimmerNames | length == 1 %}
+            // Right after the conversion from the stock firmware Zigbee2MQTT may still hold the
+            // stock firmware's endpoints (1 and 242, no wall switch endpoint): its interview
+            // after the OTA can run before the converted module is back, and answers from its
+            // database. The wall switch's Bind source endpoint ({{ bind_endpoint }}) and the new clusters would
+            // then stay unknown: interview it again first. Not answered now: configure goes on
+            // (endpoint 1 is there).
+            {% else %}
             // Right after the conversion from the stock firmware Zigbee2MQTT may still hold the
             // stock firmware's endpoints (1, 2 and 242, the same clusters on 1 and 2 but no wall
             // switch endpoints): its interview after the OTA can run before the converted module
             // is back, and answers from its database. The wall switches' Bind source endpoints
             // (up to {{ bind_endpoint }}) and the new clusters would then stay unknown: interview it
             // again first. Not answered now: configure goes on (endpoints 1 and 2 are there).
+            {% endif %}
             if (!device.getEndpoint({{ bind_endpoint }})) {
                 try {
                     await device.interview(true);
@@ -2257,7 +2272,7 @@ const definitions = [
             // each: 34-byte octet strings) and the slow zones, read once so none stays unknown
             // (nothing reports them); not from a module that did not answer (offline).
             if (realMcuVersion(mcuVersion)) {
-                for (const attrs of [{% for dimmerName in device.dimmerNames %}{% set idx = loop.index %}[{% for dp in device.dp_attributes if dp.dimmer == idx %}0x{{("ff" ~ dp.attr)|lower}}{{ ", " if not loop.last }}{% endfor %}], {% endfor %}{% for dimmerName in device.dimmerNames %}[{{ "0x%x"|format(65338 + loop.index - 1) }}], {% endfor %}[{% for i in range(2 * device.dimmerNames|length) %}{{ "0x%x"|format(65340 + i) }}{{ ", " if not loop.last }}{% endfor %}]]) {
+                for (const attrs of [{% for dimmerName in device.dimmerNames %}{% set idx = loop.index %}[{% for dp in device.dp_attributes if dp.dimmer == idx %}0x{{("ff" ~ dp.attr)|lower}}{{ ", " if not loop.last }}{% endfor %}], {% endfor %}{% for dimmerName in device.dimmerNames %}[{{ "0x%x"|format(65338 + loop.index - 1) }}], {% endfor %}[{% for base in [65340, 65342] %}{% set zones = loop %}{% for i in range(device.dimmerNames|length) %}{{ "0x%x"|format(base + i) }}{{ ", " if not (zones.last and loop.last) }}{% endfor %}{% endfor %}]]) {
                     try {
                         await mcuEndpoint.read("genBasic", attrs);
                     } catch (error) {

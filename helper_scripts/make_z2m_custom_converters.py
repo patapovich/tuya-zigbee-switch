@@ -160,10 +160,11 @@ if __name__ == "__main__":
         # makes its image (db_twins.py)
         if not is_built(db, device):
             continue
-        # An experimental board is built as its tested board and reports that board's names
-        # once converted: that board's definition is its own. Only its stock definition gets
-        # OTA (stock_ota below).
-        if device.get("experimental"):
+        # An experimental board is built as another board (build no) and reports that board's
+        # names once converted: that board's definition is its own. Only its stock definition
+        # gets OTA (stock_ota below). An experimental board with an image of its own (build
+        # yes: the one-channel TS110E) has its own names, so its own definition.
+        if device.get("experimental") and not device.get("build", True):
             continue
 
         errors += [f"{board}: {error}" for error in dp_attribute_errors(device)]
@@ -282,6 +283,8 @@ if __name__ == "__main__":
                 "secondary_mcu_image": bool(device.get("secondary_mcu_image")),
                 # The ZH-Z06 dimmers' virtual MCU (hk_dimmer.c): its custom curve attributes.
                 "hk_dimmer": bool(device.get("hk_dimmer")),
+                # A one-channel board of that family (its HK token has three pins).
+                "hk_channels": device.get("hk_channels"),
                 # A dimmer-only build: the wall switches' own endpoints and their binding
                 # settings (DIMMER_BINDINGS).
                 "dimmer_only": bool(device.get("dimmer_only")),

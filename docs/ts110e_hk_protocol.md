@@ -51,6 +51,19 @@ firmware's fades and holds send every step at `00 00`; `mcu_ramp` only goes with
 The stock firmware sends it at start-up with the per-channel min/max (percent 1..100 scaled to 0..255,
 kept in its NV). Assumed: the MCU maps a level into [min, max].
 
+### One-channel boards (experimental, never run on a unit)
+
+A build with `HK_ONE_CHANNEL` (device_db `hk_channels: 1`; [ts110e.md](ts110e.md#one-channel-names-experimental))
+has the first channel only: level frames with channel `01` and byte 6 always `00`, which is the frame
+documented for the Wi-Fi one-channel sibling (`00 00 FF 55 01 XX 00 05 DC 0A 00 00`). Its range command
+is a guess: mask `01`, sent in two forms one after the other, `55 AA 00 FE 00 05 01 03 FF 00 00 05` (the
+two-channel payload with the second channel's bytes 0) and `55 AA 00 FE 00 03 01 03 FF 03` (mask and one
+pair; two `00` after it fill the 12 bytes the link writes). The two-channel stock firmware has a fixed
+loop over two channels, so it does not tell which of them a one-channel one sends. Everything laid out
+per channel stays the two-channel one (the NV items, the DPs, the attribute ids): the second channel's
+part is unused, its DPs get no answer, its attributes are not in the tables. Token: `HK<s1><button><led>`,
+with `DM1`.
+
 ## The virtual Tuya MCU (this firmware, `hk_dimmer.c`)
 
 The module's dimmer endpoints talk to `hk_dimmer.c` as to a ZDMS16-2 MCU, never over the wire: DPs 1..5 /

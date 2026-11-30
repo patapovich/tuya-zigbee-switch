@@ -25,6 +25,11 @@
  *
  * Config token: HK<s1><s2><button><led>, e.g. HKB4C0C3C2 (pins as in other tokens; the switches
  * and the button are active low with the pull-up, the LED is active high). With DM2, WB1B7, Y9600.
+ *
+ * The one-channel boards of the family (a build with HK_ONE_CHANNEL: device_db hk_channels: 1;
+ * untested, their pins and their MCU's range command are guesses, docs/ts110e.md): the first
+ * channel only, with everything of it where a two-channel board has it. Config token:
+ * HK<s1><button><led>, e.g. HKB4C3C2, with DM1.
  */
 
 #ifdef HK_DIMMER

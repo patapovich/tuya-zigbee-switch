@@ -396,7 +396,8 @@ void parse_config() {
 #ifdef HK_DIMMER
         } else if (entry[0] == 'H' && entry[1] == 'K') {
             // HK<s1><s2><button><led> - the ZH-Z06 dimmers' virtual MCU (hk_dimmer.c), e.g.
-            // HKB4C0C3C2: wall switches, module button, LED on the module.
+            // HKB4C0C3C2: wall switches, module button, LED on the module. A one-channel
+            // board's build (HK_ONE_CHANNEL): HK<s1><button><led>, e.g. HKB4C3C2.
             hk_dimmer_parse_token(entry);
 #endif
         } else if (entry[0] == 'W') {

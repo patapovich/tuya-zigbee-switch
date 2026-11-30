@@ -220,6 +220,17 @@ const fakes = {
                        {modelID: "TS110E", manufacturerName: "_TZ3210_xxxxxxxx"}],
          model: "TS110E_2gang_1", vendor: "Tuya", description: "2 channel dimmer (earlier)",
          exposes: ["stock exposes g1"], fromZigbee: ["stock fz g1"], toZigbee: ["stock tz g1"]},
+        // the one-channel experimental boards' stock definitions (an image of their own), each
+        // with a name that is not theirs
+        {fingerprint: [{modelID: "TS110E", manufacturerName: "_TZ3210_zxbtub8r"},
+                       {modelID: "TS110E", manufacturerName: "_TZ3210_cyuyd5az"},
+                       {modelID: "TS110E", manufacturerName: "_TZ3210_yyyyyyyy"}],
+         model: "TS110E_1gang_1", vendor: "Tuya", description: "1 channel dimmer (earlier)",
+         exposes: ["stock exposes 1g1"], fromZigbee: ["stock fz 1g1"], toZigbee: ["stock tz 1g1"]},
+        {fingerprint: [{modelID: "TS110E", manufacturerName: "_TZ3210_ngqk6jia"},
+                       {modelID: "TS110E", manufacturerName: "_TZ3210_k1msuvg6"}],
+         model: "TS110E_1gang_2", vendor: "Tuya", description: "1 channel dimmer", ota: true,
+         exposes: ["stock exposes 1g2"], fromZigbee: ["stock fz 1g2"], toZigbee: ["stock tz 1g2"]},
     ]},
     // another experimental board's stock definition (zigbee-herdsman-converters devices/qa.js)
     "zigbee-herdsman-converters/devices/qa": {definitions: [

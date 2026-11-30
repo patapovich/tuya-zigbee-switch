@@ -39,6 +39,10 @@ if __name__ == "__main__":
         # Skip if build == no. Defaults to yes
         if not entry.get("build", True):
             continue
+        # An experimental board (the one-channel TS110E has an image of its own): its stock
+        # definition gets OTA for its own names only (switch_custom.js), not the whole model here
+        if entry.get("experimental"):
+            continue
       
         model = entry.get("stock_converter_model")
         mfr = entry.get("stock_converter_manufacturer", "Tuya")

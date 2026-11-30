@@ -153,7 +153,7 @@ jobs:
         git push
 
     # patapovich fork, home-dimmer_build only: the build's OTA images become the assets of its
-    # own release (tag zdms16-2-<build>, ts110e-3mpwqzuu-<build>) and the index files point
+    # own release (tag zdms16-2-<build>, ts110e-3mpwqzuu-<build>, ts110e-1ch-<build>) and the index files point
     # there, because GitHub counts release downloads (download_count) but not raw ones.
     # Zigbee2MQTT follows the redirect of releases/download and the sha512 stays the same; the
     # index files stay where they are. The index moves off the raw links only after the assets
@@ -161,7 +161,7 @@ jobs:
     # Undownloaded releases beyond the 10 newest of a prefix go (their tags stay). One run per
     # release, its boards named (--bin-dir): every board's files have the same names, so the
     # ZDMS16-2 and ZDMS16-1 images of the one zdms16-2 release are named <board>-<file name>.
-    # The TS110E, left out of a build, has no entry: its run publishes nothing. The ZDMS16 run
+    # A TS110E image left out of a build has no entry: its run publishes nothing. The ZDMS16 run
     # stops when one of its two labelled boards has no image (the build missed a board: the
     # build branch's fork-ci commit must build both). The pinned entries (--pinned) are an
     # earlier build's: left alone, and their release is never deleted.
@@ -189,6 +189,14 @@ jobs:
           --bin-dir bin/router/MODULE_TUYA_TS110E_3MPWQZUU --carried-image "" "${PINNED[@]}" \
           --commit "$(git rev-parse HEAD)" --keep 10 --index-url "$INDEX_URL" --link "$CHANGELOG" \
           --link "The TS110E support: https://github.com/$GITHUB_REPOSITORY/blob/home-dimmer/docs/ts110e.md" \
+          zigbee2mqtt/ota/index_router.json zigbee2mqtt/ota/index_router-FORCE.json
+        # the one-channel TS110E image (EXPERIMENTAL, never run on a unit): a release of its own;
+        # only the experimental index offers its conversion (make tools/experimental_ota_index)
+        python3 helper_scripts/ota_release_assets.py \
+          --repo "$GITHUB_REPOSITORY" --tag-prefix ts110e-1ch --name "Tuya TS110E 1-gang (EXPERIMENTAL, untested)" \
+          --bin-dir bin/router/MODULE_TUYA_TS110E_1CH_K1MSUVG6 --carried-image "" "${PINNED[@]}" \
+          --commit "$(git rev-parse HEAD)" --keep 10 --index-url "${INDEX_URL%.json}-EXPERIMENTAL.json" --link "$CHANGELOG" \
+          --link "EXPERIMENTAL: this image has never run on a unit, and the conversion is one-way. Read first: https://github.com/$GITHUB_REPOSITORY/blob/home-dimmer/docs/ts110e.md#one-channel-names-experimental" \
           zigbee2mqtt/ota/index_router.json zigbee2mqtt/ota/index_router-FORCE.json
         # again, from the default index with its links at the release assets
         make tools/experimental_ota_index

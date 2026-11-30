@@ -1354,6 +1354,155 @@ MODULE_TUYA_TS110E_WDEXAYPG:
   info: EXPERIMENTAL and UNTESTED, at your own risk, one-way. Offered only through the experimental OTA index (docs/ts110e.md). The same image as the tested `_TZ3210_3mpwqzuu` (ZH-Z06); no unit of this name has been converted
   threads: null
   store: null
+MODULE_TUYA_TS110E_1CH_K1MSUVG6:
+  human_name: Tuya TS110E 1-gang dimmer (OXT / GIRIER, experimental)
+  category: module
+  power: mains
+  neutral: required
+  output: triac
+  device_type: router
+  stock_model_name: TS110E
+  stock_manufacturer_name: _TZ3210_k1msuvg6
+  stock_converter_manufacturer: Tuya
+  stock_converter_model: TS110E_1gang_2
+  override_z2m_device: null
+  tuya_module: ZT3L
+  mcu_family: Telink
+  mcu: TLSR8258
+  # EXPERIMENTAL, a one-channel image of its own (hk_channels: 1) that has never run on a unit.
+  # Known: the stock firmware reads as the tested two-channel `_TZ3210_3mpwqzuu`'s (app 64, the
+  # same clusters, one light endpoint); OXT and GIRIER sell it, in the same listing as the
+  # two-channel one. The Wi-Fi one-channel sibling (OXT, CB3S and an HK32F0301M: devices.esphome.io
+  # "OXT 1-ch dimmer") takes the same 12-byte level frame with channel 01 and the second level 0,
+  # and has S1 on P8, the button on P24, the LED on P6 and the UART on P11: the CB3S pins 13, 6,
+  # 7 and 16, where a ZT3L has B4, C3, C2 and B1 (the Wi-Fi two-channel board's pins plus S2 on
+  # P9 gave the tested board's the same way).
+  # GUESSED: that this board is that sibling's with a ZT3L in the CB3S's place (no one-channel
+  # Zigbee unit has been opened), and with it the dimming MCU (one-way UART B1 at 9600), the pins
+  # S1 B4, button C3, LED C2 (active high as measured on the tested board; the Wi-Fi boards' LED
+  # is active low), and the MCU's range command with one channel (mask 01: hk_dimmer.c sends it
+  # in two forms). No stock image of a one-channel unit is public, so nothing of this was read
+  # from one; the two-channel stock firmware has its channel count compiled in (a fixed loop
+  # over two channels) and says nothing about a one-channel board.
+  config_str: k1msuvg6;TS110E-HK-1CH;DM1;WB1B7;Y9600;HKB4C3C2;
+  dimmer_only: true
+  hk_dimmer: true
+  hk_channels: 1
+  # The one channel's settings: the DPs and attributes of channel 1 of the two-channel board
+  # (0x70, 0x72, 0x74, 0x76, 0x78; the custom curve Basic 0xff3a, the slow zones 0xff3c and
+  # 0xff3e).
+  dp_attributes:
+    - {dp: "70", type: V, attr: "30", name: mcu_ramp, dimmer: 1, min: 0, max: 65535, label: "The factory dimming MCU's own ramp (bytes 7-8 of its frame; factory 1500), for the changes made at once (a fade time of 0) and any change while that ramp still runs (only the MCU knows where the lamp is on it; a hold waits for its end); this module's fades send their steps with none. 0: none; 1500 takes about 1.5 s from bright to dark (seen by eye; on, the lamp's first part stays dark); 15000 looked the same, so the MCU may cap it or take any value above 0 as one ramp"}
+    - {dp: "72", type: V, attr: "32", name: fade_on_time, dimmer: 1, min: 0, max: 60000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from dark to full when switched on (this module's own, as Open Dimmer's fade on; from dark it starts at the minimum). 0: at once, with the dimming MCU's own ramp (mcu_ramp)"}
+    - {dp: "74", type: V, attr: "34", name: fade_off_time, dimmer: 1, min: 0, max: 60000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from full to dark when switched off (this module's own, as Open Dimmer's fade off: slower in fade_off_slow_zone, then 80 ms at the minimum, dark below it). 0: at once, with the dimming MCU's own ramp (mcu_ramp)"}
+    - {dp: "76", type: V, attr: "36", name: hold_time, dimmer: 1, min: 100, max: 60000, unit: "s", divisor: 1000, step: 0.05, label: "Wall switch hold over the whole range from the minimum to the maximum (slower in hold_slow_zone; from off after 0.7 s at the minimum)"}
+    - {dp: "78", type: E, attr: "38", name: dimming_curve, dimmer: 1, label: "Dimming curve (as Open Dimmer's; the dimming MCU is taken as linear in the conduction time). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: the table custom_curve (led_soft until it is set).", values: {incandescent: 3, led: 1, led_deep: 4, led_deeper: 5, led_soft: 2, linear: 0, custom: 6}}
+  alt_config_str: null
+  old_manufacturer_names: null
+  old_zb_models: null
+  stock_manufacturer_id: 4417
+  stock_image_type: 54179
+  firmware_image_type: 47124
+  build: yes
+  untested: true
+  experimental: true
+  stock_min_file_version: 64
+  stock_max_file_version: 64
+  status: in_progress
+  info: "EXPERIMENTAL and UNTESTED, at your own risk, one-way. Offered only through the experimental OTA index (docs/ts110e.md). A one-channel image of its own that has never run on a unit: no one-channel unit has been opened or converted, so the board, the dimming MCU, the pins (S1 B4, button C3, LED C2) and the MCU's range command are guesses from the tested two-channel `_TZ3210_3mpwqzuu` (ZH-Z06). A wrong pin can be corrected after the conversion with device_config; a different dimming MCU leaves the light dark"
+  threads: null
+  store: null
+MODULE_TUYA_TS110E_1CH_CYUYD5AZ:
+  human_name: EKF Connect 1-gang dimmer (TS110E, experimental)
+  category: module
+  power: mains
+  neutral: required
+  output: triac
+  device_type: router
+  stock_model_name: TS110E
+  stock_manufacturer_name: _TZ3210_cyuyd5az
+  stock_converter_manufacturer: Tuya
+  stock_converter_model: TS110E_1gang_1
+  override_z2m_device: null
+  tuya_module: ZT3L
+  mcu_family: Telink
+  mcu: TLSR8258
+  # EXPERIMENTAL alias of MODULE_TUYA_TS110E_1CH_K1MSUVG6 (the same one-channel image, as
+  # untested as there). The stock firmware reads as that one's (app 64); no opened unit seen.
+  config_str: k1msuvg6;TS110E-HK-1CH;DM1;WB1B7;Y9600;HKB4C3C2;
+  dimmer_only: true
+  hk_dimmer: true
+  hk_channels: 1
+  # The one channel's settings: the DPs and attributes of channel 1 of the two-channel board
+  # (0x70, 0x72, 0x74, 0x76, 0x78; the custom curve Basic 0xff3a, the slow zones 0xff3c and
+  # 0xff3e).
+  dp_attributes:
+    - {dp: "70", type: V, attr: "30", name: mcu_ramp, dimmer: 1, min: 0, max: 65535, label: "The factory dimming MCU's own ramp (bytes 7-8 of its frame; factory 1500), for the changes made at once (a fade time of 0) and any change while that ramp still runs (only the MCU knows where the lamp is on it; a hold waits for its end); this module's fades send their steps with none. 0: none; 1500 takes about 1.5 s from bright to dark (seen by eye; on, the lamp's first part stays dark); 15000 looked the same, so the MCU may cap it or take any value above 0 as one ramp"}
+    - {dp: "72", type: V, attr: "32", name: fade_on_time, dimmer: 1, min: 0, max: 60000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from dark to full when switched on (this module's own, as Open Dimmer's fade on; from dark it starts at the minimum). 0: at once, with the dimming MCU's own ramp (mcu_ramp)"}
+    - {dp: "74", type: V, attr: "34", name: fade_off_time, dimmer: 1, min: 0, max: 60000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from full to dark when switched off (this module's own, as Open Dimmer's fade off: slower in fade_off_slow_zone, then 80 ms at the minimum, dark below it). 0: at once, with the dimming MCU's own ramp (mcu_ramp)"}
+    - {dp: "76", type: V, attr: "36", name: hold_time, dimmer: 1, min: 100, max: 60000, unit: "s", divisor: 1000, step: 0.05, label: "Wall switch hold over the whole range from the minimum to the maximum (slower in hold_slow_zone; from off after 0.7 s at the minimum)"}
+    - {dp: "78", type: E, attr: "38", name: dimming_curve, dimmer: 1, label: "Dimming curve (as Open Dimmer's; the dimming MCU is taken as linear in the conduction time). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: the table custom_curve (led_soft until it is set).", values: {incandescent: 3, led: 1, led_deep: 4, led_deeper: 5, led_soft: 2, linear: 0, custom: 6}}
+  alt_config_str: null
+  old_manufacturer_names: null
+  old_zb_models: null
+  stock_manufacturer_id: 4417
+  stock_image_type: 54179
+  firmware_image_type: 47124
+  build: no
+  untested: true
+  experimental: true
+  stock_min_file_version: 64
+  stock_max_file_version: 64
+  status: in_progress
+  info: "EXPERIMENTAL and UNTESTED, at your own risk, one-way. Offered only through the experimental OTA index (docs/ts110e.md). A one-channel image of its own that has never run on a unit: no one-channel unit has been opened or converted, so the board, the dimming MCU, the pins (S1 B4, button C3, LED C2) and the MCU's range command are guesses from the tested two-channel `_TZ3210_3mpwqzuu` (ZH-Z06). A wrong pin can be corrected after the conversion with device_config; a different dimming MCU leaves the light dark"
+  threads: null
+  store: null
+MODULE_TUYA_TS110E_1CH_ZXBTUB8R:
+  human_name: Lonsonho / GIRIER 1-gang dimmer (TS110E, experimental)
+  category: module
+  power: mains
+  neutral: required
+  output: triac
+  device_type: router
+  stock_model_name: TS110E
+  stock_manufacturer_name: _TZ3210_zxbtub8r
+  stock_converter_manufacturer: Tuya
+  stock_converter_model: TS110E_1gang_1
+  override_z2m_device: null
+  tuya_module: ZT3L
+  mcu_family: Telink
+  mcu: TLSR8258
+  # EXPERIMENTAL alias of MODULE_TUYA_TS110E_1CH_K1MSUVG6 (the same one-channel image, as
+  # untested as there). Its stock firmware is one version on (app 65), with the same clusters;
+  # no opened unit seen.
+  config_str: k1msuvg6;TS110E-HK-1CH;DM1;WB1B7;Y9600;HKB4C3C2;
+  dimmer_only: true
+  hk_dimmer: true
+  hk_channels: 1
+  # The one channel's settings: the DPs and attributes of channel 1 of the two-channel board
+  # (0x70, 0x72, 0x74, 0x76, 0x78; the custom curve Basic 0xff3a, the slow zones 0xff3c and
+  # 0xff3e).
+  dp_attributes:
+    - {dp: "70", type: V, attr: "30", name: mcu_ramp, dimmer: 1, min: 0, max: 65535, label: "The factory dimming MCU's own ramp (bytes 7-8 of its frame; factory 1500), for the changes made at once (a fade time of 0) and any change while that ramp still runs (only the MCU knows where the lamp is on it; a hold waits for its end); this module's fades send their steps with none. 0: none; 1500 takes about 1.5 s from bright to dark (seen by eye; on, the lamp's first part stays dark); 15000 looked the same, so the MCU may cap it or take any value above 0 as one ramp"}
+    - {dp: "72", type: V, attr: "32", name: fade_on_time, dimmer: 1, min: 0, max: 60000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from dark to full when switched on (this module's own, as Open Dimmer's fade on; from dark it starts at the minimum). 0: at once, with the dimming MCU's own ramp (mcu_ramp)"}
+    - {dp: "74", type: V, attr: "34", name: fade_off_time, dimmer: 1, min: 0, max: 60000, unit: "s", divisor: 1000, step: 0.05, label: "Fade from full to dark when switched off (this module's own, as Open Dimmer's fade off: slower in fade_off_slow_zone, then 80 ms at the minimum, dark below it). 0: at once, with the dimming MCU's own ramp (mcu_ramp)"}
+    - {dp: "76", type: V, attr: "36", name: hold_time, dimmer: 1, min: 100, max: 60000, unit: "s", divisor: 1000, step: 0.05, label: "Wall switch hold over the whole range from the minimum to the maximum (slower in hold_slow_zone; from off after 0.7 s at the minimum)"}
+    - {dp: "78", type: E, attr: "38", name: dimming_curve, dimmer: 1, label: "Dimming curve (as Open Dimmer's; the dimming MCU is taken as linear in the conduction time). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: the table custom_curve (led_soft until it is set).", values: {incandescent: 3, led: 1, led_deep: 4, led_deeper: 5, led_soft: 2, linear: 0, custom: 6}}
+  alt_config_str: null
+  old_manufacturer_names: null
+  old_zb_models: null
+  stock_manufacturer_id: 4417
+  stock_image_type: 54179
+  firmware_image_type: 47124
+  build: no
+  untested: true
+  experimental: true
+  stock_min_file_version: 65
+  stock_max_file_version: 65
+  status: in_progress
+  info: "EXPERIMENTAL and UNTESTED, at your own risk, one-way. Offered only through the experimental OTA index (docs/ts110e.md). A one-channel image of its own that has never run on a unit: no one-channel unit has been opened or converted, so the board, the dimming MCU, the pins (S1 B4, button C3, LED C2) and the MCU's range command are guesses from the tested two-channel `_TZ3210_3mpwqzuu` (ZH-Z06). A wrong pin can be corrected after the conversion with device_config; a different dimming MCU leaves the light dark"
+  threads: null
+  store: null
 MODULE_AVATTO_A_TS0004:
   human_name: AVATTO ZWSM16-4 🅰
   category: module

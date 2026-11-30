@@ -460,6 +460,28 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
   - `make tools/experimental_ota_index` (helper_scripts/make_z2m_ota_index.py --experimental)
     writes the index from the default one, after its links are final.
 
+- **One-channel TS110E names, experimental** (the experimental index only): `_TZ3210_k1msuvg6`
+  (OXT / GIRIER), `_TZ3210_cyuyd5az` (EKF Connect sdsh-1g-zb) and `_TZ3210_zxbtub8r` (Lonsonho /
+  GIRIER) get an image of their own, the TS110E firmware with the first channel only (image type
+  47124, converted model `TS110E-HK-1CH`). **It has never run on a unit**: no one-channel unit
+  has been opened or converted. The level frame is the one documented for the Wi-Fi one-channel
+  sibling; the pins (S1 B4, button C3, LED C2) follow from that sibling's pin map; the dimming
+  MCU's range command with one channel is a guess (mask 01, sent in two forms). A wrong switch
+  pin can be corrected in `device_config` after the conversion. What is known and what is not:
+  [ts110e.md](ts110e.md#one-channel-names-experimental).
+  - `hk_dimmer.c`: `HK_ONE_CHANNEL` (device_db `hk_channels: 1`, board.mk `HK_CHANNELS`): the
+    first channel only, with its NV, DPs and attributes where a two-channel board has them; the
+    second channel's DPs get no answer and its attributes are not in the tables; the token is
+    `HK<s1><button><led>`. One light endpoint (1), one wall switch endpoint (2). The images of
+    the tested boards do not change: built before and after with one fixed version, the TS110E's
+    and the ZDMS16-2's and ZDMS16-1's `.bin` are byte for byte the same.
+  - OTA index: an experimental board with an image of its own. Its `-from_tuya` entry stays in
+    the default index with the converted module's name alone (no stock module has it); the
+    experimental index adds it for the three stock names (64, 64, 65) with a warning of its own.
+  - Converter: a definition for `TS110E-HK-1CH` (one light, no `follow`, a three-pin `HK` token
+    in `device_config`); the stock `TS110E_1gang_1` / `TS110E_1gang_2` definitions get OTA for
+    these three names only.
+
 ## 1.1.3-d903f5ea (2026-11-24), carries Open Dimmer 2.2.8
 
 - Carries Open Dimmer 2.2.8.

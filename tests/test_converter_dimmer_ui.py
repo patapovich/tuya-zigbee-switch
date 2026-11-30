@@ -59,9 +59,10 @@ console.log(JSON.stringify(h.fakeExtends(def)
 
 def test_other_boards_keep_their_settings_on_the_first_endpoint():
     """Only dimmer boards moved (ZDMS16-2, TS110E): every other board's device_config stays on
-    its first endpoint. (TS110E_2gang_1 and QADZ2: stock definitions of experimental boards.)"""
+    its first endpoint. (TS110E_2gang_1, QADZ2, TS110E_1gang_1: stock definitions of experimental
+    boards; TS110E_1gang_2: one too, and the one-channel TS110E's converted definition.)"""
     out = json.loads(run_node("""
-console.log(JSON.stringify(definitions.filter((d) => !["ZDMS16-2", "ZDMS16-1", "TS110E_2gang_2", "TS110E_2gang_1", "QADZ2"].includes(d.model)).map((d) => {
+console.log(JSON.stringify(definitions.filter((d) => !["ZDMS16-2", "ZDMS16-1", "TS110E_2gang_2", "TS110E_2gang_1", "QADZ2", "TS110E_1gang_1", "TS110E_1gang_2"].includes(d.model)).map((d) => {
     const ext = h.fakeExtends(d);
     const first = Object.keys(ext.find((x) => x.fake === "deviceEndpoints").args.endpoints)[0];
     return [first, ext.find((x) => x.args?.name === "device_config")?.args.endpointName];
@@ -203,8 +204,8 @@ def test_the_device_db_times_are_in_ms_shown_in_seconds():
     assert units == {"fade_on_time": "s", "fade_off_time": "s", "hold_time": "s",
                      "fade_off_slow_zone": "%", "hold_slow_zone": "%"}
     # 5 ZDMS16-2 definitions x 2 channels and 6 ZDMS16-1 definitions x 1 channel, 3 times each;
-    # TS110E: 1 definition, 2 channels, 3 times
-    assert js.count("divisor: 1000,") == (5 * 2 + 6 * 1) * 3 + 2 * 3
+    # TS110E: 1 definition, 2 channels, 3 times; its one-channel one: 1 channel, 3 times
+    assert js.count("divisor: 1000,") == (5 * 2 + 6 * 1) * 3 + 2 * 3 + 1 * 3
 
 
 def test_the_custom_curve_is_17_numbers_written_as_little_endian_u16():

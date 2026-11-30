@@ -191,7 +191,7 @@
         },
         "experimental": {
           "type": "boolean",
-          "description": "An untested board that only the experimental OTA index offers the conversion to (zigbee2mqtt/ota/index_<type>-EXPERIMENTAL.json, helper_scripts/make_z2m_ota_index.py --experimental): the default index never lists its stock name for a -from_tuya image"
+          "description": "An untested board that only the experimental OTA index offers the conversion to (zigbee2mqtt/ota/index_<type>-EXPERIMENTAL.json, helper_scripts/make_z2m_ota_index.py --experimental): the default index never lists its stock name for a -from_tuya image. With build no: the image of the built board of its config_str (a tested one, or an experimental one that has an image of its own)"
         },
         "stock_min_file_version": {
           "type": "integer",
@@ -219,6 +219,11 @@
         "hk_dimmer": {
           "type": "boolean",
           "description": "The ZH-Z06 dimmers (TS110E): a virtual Tuya MCU in front of the factory dimming MCU, which only takes level frames over a one-way UART; the module reads the wall switches and the button (-DHK_DIMMER, src/zigbee/hk_dimmer.c, the HK token)"
+        },
+        "hk_channels": {
+          "type": "integer",
+          "enum": [1],
+          "description": "A one-channel board of the hk_dimmer family: the virtual MCU's first channel only (-DHK_ONE_CHANNEL; the HK token without S2: HK<s1><button><led>, with DM1). Not given: both channels. Boards of one config_str give the same value (one image)"
         },
         "dp_attributes": {
           "oneOf": [
@@ -324,7 +329,7 @@
         "threads",
         "store"
       ],
-      "dependencies": {"untested": ["stock_min_file_version", "stock_max_file_version"], "experimental": ["untested"]},
+      "dependencies": {"untested": ["stock_min_file_version", "stock_max_file_version"], "experimental": ["untested"], "hk_channels": ["hk_dimmer"]},
       "additionalProperties": false
     }
   },

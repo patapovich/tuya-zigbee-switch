@@ -100,7 +100,9 @@ def from_tuya_entries(entry: dict, board: str, db: dict) -> list[dict]:
             if isinstance(other, dict) and other.get("config_str") == device["config_str"]
             and other.get("stock_manufacturer_name")]
     # Experimental boards: never in this index (experimental_index adds their entries to the
-    # experimental index only).
+    # experimental index only). An experimental board with an image of its own (built, all the
+    # names of its config_str hidden) keeps the entry with its converted name alone: no stock
+    # module has that name, so the entry offers nothing here, and experimental_index copies it.
     hidden = {o["stock_manufacturer_name"] for _, o in same if o.get("experimental")}
     if hidden:
         entry = {**entry, "manufacturerName": [n for n in entry["manufacturerName"] if n not in hidden]}
@@ -129,37 +131,54 @@ EXPERIMENTAL_RELEASE_NOTES = (
 )
 
 
+# The same for an experimental board that has an image of its own (the built board of its
+# config_str is experimental too): that image has never run on any unit.
+EXPERIMENTAL_OWN_IMAGE_RELEASE_NOTES = (
+    "EXPERIMENTAL and UNTESTED: this image has never run on a unit. No unit of this board has "
+    "been opened or converted; its pins and the dimming MCU's protocol are guesses from the "
+    "tested two-channel board. The conversion is one-way (no OTA way back to the stock "
+    "firmware); the light may stay dark or the module may need a wired flash. Read first: "
+    "https://github.com/patapovich/tuya-zigbee-switch/blob/home-dimmer/docs/ts110e.md#one-channel-names-experimental"
+)
+
+
 def experimental_index(index_data: list[dict], db: dict) -> tuple[list[dict], list[str]]:
     """(the index plus the experimental boards' conversion entries, a line per board about what
     was done). An experimental board gets a copy of the -from_tuya entry of the built board
     with its config_str (the same image), for its own stock name and stock file versions;
     boards with the same image and the same versions share one entry. A board whose image is not
-    in the index (not built in this run) gets none."""
+    in the index (not built in this run) gets none. The built board is a tested one (its entry
+    names its stock name) or an experimental one with an image of its own (its entry names only
+    its converted name, from_tuya_entries; EXPERIMENTAL_OWN_IMAGE_RELEASE_NOTES)."""
     out, notes, groups = list(index_data), [], {}
     for name, board in db.items():
         if not (isinstance(board, dict) and board.get("experimental")):
             continue
         built = [o for o in db.values() if isinstance(o, dict) and o.get("build", True)
                  and o.get("config_str") == board.get("config_str") and o.get("stock_manufacturer_name")]
-        source = None
+        source, own_image = None, False
         for b in built:
+            # (an experimental built board's stock name is hidden: its converted name is there)
+            named = b["config_str"].split(";")[0] if b.get("experimental") else b["stock_manufacturer_name"]
             source = next((e for e in index_data
                            if e.get("fileVersion") == 0xFFFFFFFF
                            and e.get("imageType") == b.get("stock_image_type")
                            and e.get("manufacturerCode") == b.get("stock_manufacturer_id")
-                           and b["stock_manufacturer_name"] in (e.get("manufacturerName") or [])
+                           and named in (e.get("manufacturerName") or [])
                            and "minFileVersion" not in e), None)
             if source:
+                own_image = bool(b.get("experimental"))
                 break
         if not source:
             notes.append(f"{name}: no -from_tuya entry of its image in the index, left out")
             continue
-        key = (source["sha512"], board["stock_min_file_version"], board["stock_max_file_version"])
+        key = (source["sha512"], board["stock_min_file_version"], board["stock_max_file_version"], own_image)
         if key not in groups:
             groups[key] = {**source, "manufacturerName": [],
                            "minFileVersion": board["stock_min_file_version"],
                            "maxFileVersion": board["stock_max_file_version"],
-                           "releaseNotes": EXPERIMENTAL_RELEASE_NOTES}
+                           "releaseNotes": EXPERIMENTAL_OWN_IMAGE_RELEASE_NOTES if own_image
+                           else EXPERIMENTAL_RELEASE_NOTES}
             out.append(groups[key])
         groups[key]["manufacturerName"].append(board["stock_manufacturer_name"])
         notes.append(f"{name}: {board['stock_manufacturer_name']} -> {source['fileName']} "

@@ -51,7 +51,18 @@
 
 /* ---- the virtual MCU's DPs: the factory ZDMS16-2 layout the dimmer endpoints expect ---------- */
 
-#define HK_CHANNELS          2
+#define HK_CHANNELS    2
+
+/* The channels the board has: both, or with HK_ONE_CHANNEL (device_db hk_channels: 1, the
+ * one-channel boards of the family) the first one only. Everything that is laid out per channel
+ * stays the two-channel one in both builds (the NV items, the DPs, the attributes: the second
+ * channel's are not in use), so a channel 1 of either build is the same to the module and to a
+ * hub. */
+#ifdef HK_ONE_CHANNEL
+#define HK_ACTIVE            1
+#else
+#define HK_ACTIVE            HK_CHANNELS
+#endif
 #define HK_DP_BASE(ch)    (1 + 6 * (ch))
 #define HK_DP_ONOFF          0
 #define HK_DP_LEVEL          1
@@ -739,7 +750,7 @@ static uint8_t *power_on_of(uint8_t ch) {
  * (previous; as Open Dimmer's on_mask), so a plain on or off under off / on writes no flash. */
 static void nv_image(hk_nv_t *img) {
     *img = g_nv;
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         if (*power_on_of(ch) != POWER_ON_PREVIOUS) {
             img->ch[ch].on = 0;
         }
@@ -751,7 +762,7 @@ static void nv_image(hk_nv_t *img) {
  * frames holds nothing up (none goes, and the fader waits for it): no save waits for it, as long
  * as the link stays dead. */
 static uint8_t nv_busy(void) {
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         const hk_channel_t *r = &g_ch[ch];
         const dim_fader_t * f = &r->f;
 
@@ -813,7 +824,7 @@ static void nv_save(void *arg) {
 }
 
 static void nv_defaults_from(uint8_t layout) {
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         if (layout < 2) {
             g_nv.ramp[ch] = HK_RAMP_SMOOTH;
         }
@@ -830,7 +841,7 @@ static void nv_defaults_from(uint8_t layout) {
         /* (a layout 4 item's tail padding came along: 2 bytes on the Telink build) */
         memset(&g_nv.power_on_2, 0, sizeof(g_nv) - offsetof(hk_nv_t, power_on_2));
         g_nv.power_on_2 = g_nv.power_on;        /* one setting for both before (DP 14) */
-        for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+        for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
             g_nv.soft_end[ch] = HK_SOFT_END_PCT;
             g_nv.hold_end[ch] = HK_HOLD_END_PCT;
         }
@@ -858,7 +869,7 @@ static void nv_load(void) {
     if (!ok) {
         memset(&g_nv, 0, sizeof(g_nv));
         g_nv.power_on = POWER_ON_OFF;
-        for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+        for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
             g_nv.ch[ch].switch_type = SWITCH_TOGGLE;
             g_nv.ch[ch].value       = VALUE_MAX;
             g_nv.ch[ch].min         = VALUE_MIN;
@@ -866,7 +877,7 @@ static void nv_load(void) {
         }
         nv_defaults_from(0);
     }
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         hk_channel_nv_t *c = &g_nv.ch[ch];
 
         /* Limits within 10..1000, the minimum not above the maximum (Open Dimmer's load). */
@@ -908,7 +919,7 @@ static void nv_load(void) {
     }
     g_boost.version = HK_BOOST_NV_VERSION;
     memset(g_boost.spare, 0, sizeof(g_boost.spare));
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         if (!g_boost.level[ch] || g_boost.level[ch] > HK_BOOST_LEVEL_FULL) {
             g_boost.level[ch] = HK_BOOST_LEVEL_FULL;
         }
@@ -920,7 +931,7 @@ static void nv_load(void) {
 
     memset(&g_custom_nv, 0, sizeof(g_custom_nv));
     hal_nvm_read(NV_ITEM_HK_CUSTOM, sizeof(g_custom_nv), (uint8_t *)&g_custom_nv);
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         g_custom[ch].len = g_custom_nv.len[ch] == CUSTOM_LEN ? CUSTOM_LEN : 0;
         memcpy(g_custom[ch].data, g_custom_nv.data[ch], CUSTOM_LEN);
         if (!custom_valid(ch)) {
@@ -1178,7 +1189,7 @@ static uint16_t shown_value(uint8_t ch) {
 static void warm_keep(void) {
     uint8_t v = HK_KEPT_MAGIC;
 
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         if (g_nv.ch[ch].on) {
             v |= (uint8_t)(1u << ch);
         }
@@ -1278,7 +1289,7 @@ static uint8_t hk_send_level(uint8_t ch, uint8_t level, uint16_t ramp) {
                                           0x0A,
                                           0x00, 0x00 };
 
-    for (uint8_t i = 0; i < HK_CHANNELS; i++) {
+    for (uint8_t i = 0; i < HK_ACTIVE; i++) {
         frame[5 + i] = g_ch[i].sent;
     }
     frame[5 + ch] = level;
@@ -1300,6 +1311,38 @@ static uint8_t hk_send_level(uint8_t ch, uint8_t level, uint16_t ramp) {
     return 1;
 }
 
+#ifdef HK_ONE_CHANNEL
+
+/* The one-channel boards: channel mask 01. What their stock firmware sends is not known (no
+ * image of one is public); the two-channel one builds the mask as 1 << channel over its two
+ * channels and always sends 5 bytes. So both forms a one-channel build of that code could send go,
+ * one after the other (g_range_due counts them down): the 5 bytes with the second channel's left
+ * 0, then 3 bytes (the mask and one channel's pair; the frame's last two bytes 0, as a level
+ * frame starts). A GUESS, like the range command's effect itself: the range is the factory
+ * default (min / max are done in the module), so a form the MCU does not take changes nothing. */
+static uint8_t hk_send_range(void) {
+    uint8_t frame[HK_FRAME_LEN] = { 0x55, 0xAA, 0x00, 0xFE, 0x00, 0x05, 0x01 };
+    uint8_t n   = 11;       /* the bytes before the sum */
+    uint8_t sum = 0;
+
+    frame[7] = HK_RANGE_MIN;
+    frame[8] = HK_RANGE_MAX;
+    if (g_range_due == 1) {
+        frame[5] = 0x03;
+        n        = 9;
+    }
+    for (uint8_t i = 0; i < n; i++) {
+        sum += frame[i];
+    }
+    frame[n] = sum;
+    if (!hk_write(frame)) {
+        return 0;
+    }
+    g_range_due--;
+    return 1;
+}
+
+#else
 static uint8_t hk_send_range(void) {
     uint8_t frame[HK_FRAME_LEN] = { 0x55,
                                     0xAA,
@@ -1319,6 +1362,8 @@ static uint8_t hk_send_range(void) {
     frame[sizeof(frame) - 1] = sum;
     return hk_write(frame);
 }
+
+#endif
 
 /* One frame of a channel that needs one, if any (the channels in turn). A frame the UART did
  * not take leaves everything as it was, so it goes again after hk_write's wait. */
@@ -1395,7 +1440,7 @@ static uint8_t send_due(uint8_t ch, uint32_t now) {
 #define HK_TICKS_MAX    1000u
 
 static void fader_ticks(uint32_t now) {
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         hk_channel_t *r = &g_ch[ch];
 
         if (!g_started || r->start) {
@@ -1426,7 +1471,7 @@ void hk_dimmer_poll(void) {
     }
     uint32_t now = hal_millis();
 
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         hk_channel_t *r = &g_ch[ch];
 
         mode_check(ch);
@@ -1470,15 +1515,19 @@ void hk_dimmer_poll(void) {
     }
     if (g_range_due) {
         g_last_frame_ms = now;
-        g_range_due     = !hk_send_range();
+#ifdef HK_ONE_CHANNEL
+        hk_send_range();    /* (counts g_range_due down itself: two forms) */
+#else
+        g_range_due = !hk_send_range();
+#endif
         return;
     }
-    for (uint8_t i = 0; i < HK_CHANNELS; i++) {
-        uint8_t ch = (uint8_t)((g_next_ch + i) % HK_CHANNELS);
+    for (uint8_t i = 0; i < HK_ACTIVE; i++) {
+        uint8_t ch = (uint8_t)((g_next_ch + i) % HK_ACTIVE);
 
         if (send_due(ch, now)) {
             g_last_frame_ms = now;
-            g_next_ch       = (uint8_t)((ch + 1) % HK_CHANNELS);
+            g_next_ch       = (uint8_t)((ch + 1) % HK_ACTIVE);
             return;
         }
     }
@@ -1490,9 +1539,13 @@ void hk_dimmer_poll(void) {
 static void boot_send(void *arg) {
     uint8_t first = arg != NULL;
 
-    g_started   = 1;
+    g_started = 1;
+#ifdef HK_ONE_CHANNEL
+    g_range_due = g_warm ? 0 : 2;   /* both forms (hk_send_range) */
+#else
     g_range_due = !g_warm;
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+#endif
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         if (first && g_nv.ch[ch].on && !g_warm) {
             apply(ch);
         }
@@ -1690,7 +1743,7 @@ static uint32_t unit_value(const uint8_t *v, uint16_t len) {
 
 /* The settings DPs of this firmware: the field of DP dpid, or NULL. max: its largest value. */
 static uint16_t *setting_dp(uint8_t dpid, uint32_t *max) {
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         if (dpid == HK_DP_RAMP(ch)) {
             *max = 0xFFFF;
             return &g_nv.ramp[ch];
@@ -1765,11 +1818,41 @@ static void write_od(uint8_t *f, uint8_t dpid, uint32_t x) {
     add_od_dp(f, ch, k);
 }
 
+#ifdef HK_ONE_CHANNEL
+
+/* A DP of the channel this board does not have (7..12, 104, 106, the odd ones of 0x70..0x7B, of
+ * Open Dimmer's 162..173 and of the boosts' 182..185): not kept, so it gets no answer. */
+static uint8_t dp_absent(uint8_t dpid) {
+    if (dpid >= HK_DP_BASE(1) && dpid <= HK_DP_BASE(1) + HK_DP_COUNTDOWN) {
+        return 1;
+    }
+    if (dpid == HK_DP_POWER_ON_CH(1) || dpid == HK_DP_ACTION(1)) {
+        return 1;
+    }
+    if (dpid >= HK_DP_RAMP(0) && dpid <= HK_DP_TIME_BASE + 1) {
+        return (uint8_t)((dpid - HK_DP_RAMP(0)) & 1u);
+    }
+    if (dpid >= HK_DP_OD_BASE && dpid < HK_DP_OD(HK_OD_KEPT, 0)) {
+        return (uint8_t)((dpid - HK_DP_OD_BASE) & 1u);
+    }
+    if (dpid >= HK_DP_BOOST_LEVEL_BASE && dpid < HK_DP_BOOST_END) {
+        return (uint8_t)((dpid - HK_DP_BOOST_LEVEL_BASE) & 1u);
+    }
+    return 0;
+}
+
+#endif
+
 /* One DP written by the module; added to the answer f with the value it now has. */
 static void write_dp(uint8_t *f, uint8_t dpid, const uint8_t *v, uint16_t len) {
     uint32_t  max;
     uint16_t *setting = setting_dp(dpid, &max);
 
+#ifdef HK_ONE_CHANNEL
+    if (dp_absent(dpid)) {
+        return;
+    }
+#endif
     if (setting != NULL) {
         uint32_t x = unit_value(v, len);
 
@@ -1777,14 +1860,14 @@ static void write_dp(uint8_t *f, uint8_t dpid, const uint8_t *v, uint16_t len) {
         if (dpid >= HK_DP_HOLD(0) && *setting < 100) {
             *setting = 100;     /* a hold needs some time */
         }
-        for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+        for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
             profile_set(ch);    /* the fader takes it now (Open Dimmer's apply at the write) */
         }
         nv_changed();
         add_dp(f, dpid, DP_TYPE_VALUE, *setting);
         return;
     }
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         if (dpid == HK_DP_TIME_BASE + ch) {
             /* The time of this channel's changes of the next second (0: the settings again). */
             uint32_t x = unit_value(v, len);
@@ -1810,7 +1893,7 @@ static void write_dp(uint8_t *f, uint8_t dpid, const uint8_t *v, uint16_t len) {
          * Open Dimmer's 103 / 104 (its dimmer_sibling_dp); 103 / 104: that channel. */
         uint32_t x = unit_value(v, len);
 
-        for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+        for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
             if (x <= POWER_ON_PREVIOUS &&
                 (dpid == HK_DP_POWER_ON || dpid == HK_DP_POWER_ON_CH(ch))) {
                 *power_on_of(ch) = (uint8_t)x;
@@ -1820,7 +1903,7 @@ static void write_dp(uint8_t *f, uint8_t dpid, const uint8_t *v, uint16_t len) {
         if (dpid == HK_DP_POWER_ON) {
             add_dp(f, HK_DP_POWER_ON, DP_TYPE_ENUM, g_nv.power_on);
         }
-        for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+        for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
             if (dpid == HK_DP_POWER_ON || dpid == HK_DP_POWER_ON_CH(ch)) {
                 add_dp(f, (uint8_t)HK_DP_POWER_ON_CH(ch), DP_TYPE_ENUM, *power_on_of(ch));
             }
@@ -1860,7 +1943,7 @@ static void write_dp(uint8_t *f, uint8_t dpid, const uint8_t *v, uint16_t len) {
         add_boost_dp(f, dpid);
         return;
     }
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         if (dpid < HK_DP_BASE(ch) || dpid > HK_DP_BASE(ch) + HK_DP_COUNTDOWN) {
             continue;
         }
@@ -1993,7 +2076,7 @@ static void handle_frame(uint16_t seq, uint8_t cmd, const uint8_t *data, uint16_
          * power-on, the settings 162.., the lamp compensation; not identify, the gestures or the
          * transition time); DP 14, the switch options (180) and this module's settings after
          * them (0x70.., the start boosts' level and fade 182..185). */
-        for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+        for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
             f = out_frame_begin(CMD_REPORT_PASSIVE, seq);
             if (f == NULL) {
                 return;
@@ -2021,10 +2104,15 @@ static void handle_frame(uint16_t seq, uint8_t cmd, const uint8_t *data, uint16_
                     add_dp(f, dp, DP_TYPE_VALUE, *setting);
                 }
             }
-            for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+            for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
                 add_dp(f, HK_DP_CURVE(ch), DP_TYPE_ENUM, g_nv.curve[ch]);
             }
             for (uint8_t dp = HK_DP_BOOST_LEVEL_BASE; dp < HK_DP_BOOST_END; dp++) {
+#ifdef HK_ONE_CHANNEL
+                if (dp_absent(dp)) {
+                    continue;
+                }
+#endif
                 add_boost_dp(f, dp);
             }
             out_frame_end(f);
@@ -2582,10 +2670,10 @@ static void on_button_release(void *arg) {
         send_reset_request();
         return;
     }
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         any |= g_nv.ch[ch].on;
     }
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         set_on(ch, !any);
     }
 }
@@ -2601,6 +2689,25 @@ static void zones_show(void) {
     }
 }
 
+#ifdef HK_ONE_CHANNEL
+
+/* The one channel's three attributes, with the ids a two-channel board has them at: 0xff3a,
+ * 0xff3c and 0xff3e. The second channel's are not in the table: they cannot be written either. */
+uint8_t hk_dimmer_register_attrs(hal_zigbee_attribute *table, uint8_t start) {
+    if (!g_active) {
+        return 0;
+    }
+    SETUP_ATTR_FOR_TABLE(table, start, HK_ATTR_CUSTOM_CURVE, ZCL_DATA_TYPE_OCTET_STR,
+                         ATTR_WRITABLE, g_custom[0]);
+    table[start].size = 0xFFu;
+    SETUP_ATTR_FOR_TABLE(table, start + 1, HK_ATTR_SLOW_ZONE, ZCL_DATA_TYPE_UINT32,
+                         ATTR_WRITABLE, g_zone_attr[0]);
+    SETUP_ATTR_FOR_TABLE(table, start + 2, HK_ATTR_SLOW_ZONE + HK_CHANNELS,
+                         ZCL_DATA_TYPE_UINT32, ATTR_WRITABLE, g_zone_attr[HK_CHANNELS]);
+    return 3;
+}
+
+#else
 uint8_t hk_dimmer_register_attrs(hal_zigbee_attribute *table, uint8_t start) {
     if (!g_active) {
         return 0;
@@ -2616,6 +2723,8 @@ uint8_t hk_dimmer_register_attrs(hal_zigbee_attribute *table, uint8_t start) {
     }
     return HK_BASIC_ATTRS;
 }
+
+#endif
 
 /* A slow zone written (% of min..max, Open Dimmer's DP 152 / 157 and 154 / 159; up to 100): kept,
  * and the fader's profile from now on (a fade on its way too). */
@@ -2665,6 +2774,20 @@ void hk_dimmer_on_attr_write(uint16_t attr) {
 
 /* ---- setup ---------------------------------------------------------------------------------- */
 
+#ifdef HK_ONE_CHANNEL
+void hk_dimmer_parse_token(const char *entry) {
+    /* HK<s1><button><led>: two characters per pin (the one-channel boards: no S2). */
+    if (strlen(entry) != 8) {
+        printf("HK token needs three pins: %s\r\n", entry);
+        return;
+    }
+    g_ch[0].pin  = hal_gpio_parse_pin(entry + 2);
+    g_button_pin = hal_gpio_parse_pin(entry + 4);
+    g_led_pin    = hal_gpio_parse_pin(entry + 6);
+    g_active     = 1;
+}
+
+#else
 void hk_dimmer_parse_token(const char *entry) {
     /* HK<s1><s2><button><led>: two characters per pin. */
     if (strlen(entry) < 10) {
@@ -2677,6 +2800,8 @@ void hk_dimmer_parse_token(const char *entry) {
     g_led_pin    = hal_gpio_parse_pin(entry + 8);
     g_active     = 1;
 }
+
+#endif
 
 uint8_t hk_dimmer_active(void) {
     return g_active;
@@ -2717,7 +2842,7 @@ void hk_dimmer_start(void) {
     g_warm = (kept & HK_KEPT_MARK) == HK_KEPT_MAGIC;
     nv_load();
     zones_show();
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         hk_channel_nv_t *c = &g_nv.ch[ch];
         hk_channel_t *   r = &g_ch[ch];
 
@@ -2741,7 +2866,7 @@ void hk_dimmer_start(void) {
         }
         c->value = clamp_value(c, c->value);
     }
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         hk_channel_nv_t *c = &g_nv.ch[ch];
         hk_channel_t *   r = &g_ch[ch];
 
@@ -2764,7 +2889,7 @@ void hk_dimmer_start(void) {
             c->on = r->btn.pressed;
         }
     }
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         hk_channel_nv_t *c = &g_nv.ch[ch];
         hk_channel_t *   r = &g_ch[ch];
 
@@ -2806,7 +2931,7 @@ void hk_dimmer_before_reboot(void) {
     if (!g_active) {
         return;
     }
-    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
         hk_channel_t *   r = &g_ch[ch];
         hk_channel_nv_t *c = &g_nv.ch[ch];
 
