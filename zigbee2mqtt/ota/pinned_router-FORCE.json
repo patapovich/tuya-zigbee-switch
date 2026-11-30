@@ -1,0 +1,34 @@
+[
+  {
+    "fileName": "tlc_switch-1.2.0-ebfc1d3d-to1m-forced.zigbee",
+    "fileVersion": 4294967295,
+    "fileSize": 202210,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/ebfc1d3d23d5f0d4412090041c21ae6a1006cb57/bin/router/MODULE_AVATTO_ZDMS16_2/tlc_switch-1.2.0-ebfc1d3d-to1m-forced.zigbee",
+    "imageType": 47120,
+    "manufacturerCode": 4417,
+    "sha512": "297599569072af07c21c03bd2c7e9d07115682af72b393ee95d8b4d1f9db1129d3d9edc57d8458d17e3d667e4381a922042f4da27e60ca3e706ccac10c4263f5",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZE284_jtbgusdc",
+      "_TZE204_jtbgusdc",
+      "_TZE204_o9gyszw2",
+      "jtbgusdc"
+    ]
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-ebfc1d3d-to1m-47121-forced.zigbee",
+    "fileVersion": 4294967295,
+    "fileSize": 202210,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/ebfc1d3d23d5f0d4412090041c21ae6a1006cb57/bin/router/MODULE_AVATTO_ZDMS16_2/tlc_switch-1.2.0-ebfc1d3d-to1m-47121-forced.zigbee",
+    "imageType": 47121,
+    "manufacturerCode": 4417,
+    "sha512": "8a31d4d3ba79088009223f62214662d9a29244eb73d897291b404529758f82fc4a5f33372f2e0a65644cc25c1783fb60c3b9a92bca22058af06e335896645386",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZE284_jtbgusdc",
+      "_TZE204_jtbgusdc",
+      "_TZE204_o9gyszw2",
+      "jtbgusdc"
+    ]
+  }
+]
