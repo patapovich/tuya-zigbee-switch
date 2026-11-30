@@ -159,9 +159,10 @@ jobs:
     # Undownloaded releases beyond the 10 newest of a prefix go (their tags stay). One run per
     # release, its boards named (--bin-dir): every board's files have the same names, so the
     # ZDMS16-2 and ZDMS16-1 images of the one zdms16-2 release are named <board>-<file name>.
-    # A board this build left out has no entry: its run publishes nothing (the ZDMS16-2 alone
-    # keeps the plain file names). The pinned entries (--pinned) are an earlier build's: left
-    # alone, and their release is never deleted.
+    # The TS110E, left out of a build, has no entry: its run publishes nothing. The ZDMS16 run
+    # stops when one of its two labelled boards has no image (the build missed a board: the
+    # build branch's fork-ci commit must build both). The pinned entries (--pinned) are an
+    # earlier build's: left alone, and their release is never deleted.
     - name: Publish OTA images as release assets
       if: github.repository == 'patapovich/tuya-zigbee-switch' && github.ref_name == 'home-dimmer_build'
       env:
