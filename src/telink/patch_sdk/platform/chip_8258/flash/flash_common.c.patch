@@ -1,0 +1,56 @@
+--- a/platform/chip_8258/flash/flash_common.c
++++ b/platform/chip_8258/flash/flash_common.c
+@@ -1,3 +1,10 @@
++/* Patched (patch_sdk/platform/chip_8258/flash/flash_common.c.patch, sdk.mk SDK_PATCHED), in the
++ * 1 MB flash map's builds only (FLASH_MAP=1M): flash_list holds the known flash chips' MIDs only,
++ * without their lock functions. Only flash_read_mid_uid_with_check() below reads it, and only the
++ * MID: nothing in this firmware locks the flash (FLASH_PROTECT_ENABLE is not set, and
++ * proj/drivers/drv_flash.c has a table of its own). The function pointers kept the nine chips'
++ * lock drivers (flash_mid*.c) in the image, ~1.4 KB. The same MIDs in the same order: the
++ * function answers as before. */
+ /********************************************************************************************************
+  * @file    flash_common.c
+  *
+@@ -54,22 +61,22 @@
+ 	the next 8 bytes will be read as 0xff. Later, the uid of ZB25WD40B has been switched to 16 bytes.
+  */
+ 
+-const flash_hal_handler_t flash_list[] = {
++static const unsigned int flash_list_mid[] = {
+ 	//64K
+-	{0x1060C8,flash_get_lock_block_mid1060c8, flash_unlock_mid1060c8, flash_lock_mid1060c8,FLASH_LOCK_LOW_32K_MID1060C8},
++	0x1060C8,
+ 	//512K
+-	{0x1360C8,flash_get_lock_block_mid1360c8, flash_unlock_mid1360c8, flash_lock_mid1360c8,FLASH_LOCK_LOW_256K_MID1360C8},
+-	{0x13325E,flash_get_lock_block_mid13325e, flash_unlock_mid13325e, flash_lock_mid13325e,FLASH_LOCK_LOW_256K_MID13325E},
+-	{0x134051,flash_get_lock_block_mid134051, flash_unlock_mid134051, flash_lock_mid134051,FLASH_LOCK_LOW_256K_MID134051},
+-	{0x136085,flash_get_lock_block_mid136085, flash_unlock_mid136085, flash_lock_mid136085,FLASH_LOCK_LOW_256K_MID136085},
+-	{0x1360EB,flash_get_lock_block_mid1360eb, flash_unlock_mid1360eb, flash_lock_mid1360eb,FLASH_LOCK_LOW_256K_MID1360EB},
++	0x1360C8,
++	0x13325E,
++	0x134051,
++	0x136085,
++	0x1360EB,
+ 	//1M
+-	{0x14325E,flash_get_lock_block_mid14325e, flash_unlock_mid14325e, flash_lock_mid14325e,FLASH_LOCK_LOW_768K_MID14325E},
+-	{0x1460C8,flash_get_lock_block_mid1460c8, flash_unlock_mid1460c8, flash_lock_mid1460c8,FLASH_LOCK_LOW_768K_MID1460C8},
+-	{0x011460C8,flash_get_lock_block_mid011460c8, flash_unlock_mid011460c8, flash_lock_mid011460c8,FLASH_LOCK_LOW_512K_MID011460C8},
++	0x14325E,
++	0x1460C8,
++	0x011460C8,
+ };
+ 
+-const unsigned int FLASH_CNT = sizeof(flash_list)/sizeof(flash_hal_handler_t);
++const unsigned int FLASH_CNT = sizeof(flash_list_mid)/sizeof(flash_list_mid[0]);
+ 
+ /**
+  * @brief		This function serves to read flash mid and uid,and check the correctness of mid and uid.
+@@ -93,7 +100,7 @@
+ 	*flash_mid = flash_read_mid();
+ 
+ 	for(i=0; i<FLASH_CNT; i++){
+-		if(flash_list[i].mid == *flash_mid){
++		if(flash_list_mid[i] == *flash_mid){
+ 			flash_read_uid(FLASH_READ_UID_CMD_GD_PUYA_ZB_TH, (unsigned char *)flash_uid);
+ 			break;
+ 		}

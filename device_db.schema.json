@@ -173,10 +173,22 @@
           "type": "integer",
           "description": "Firmware image type identifier"
         },
+        "flash_map": {
+          "type": "string",
+          "enum": ["512K", "1M"],
+          "description": "The Telink SDK's flash map of the firmware (default 512K): 1M = FLASH_CAP_SIZE_1M, 256 KB per image slot and NV at 0x80000 (src/telink/Makefile FLASH_MAP), 1 MB flash chips only. A type of its own (firmware_image_type), shared only by boards of the same config_str"
+        },
+        "transition_image_types": {
+          "type": "array",
+          "items": {"type": "integer"},
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "flash_map 1M boards: the image types of the board's earlier 512 KB-map builds, the header types of the transition files (board.mk TRANSITION=1), the first one -to1m, every other -to1m-<type>"
+        },
         "build": {
           "type": "string",
           "enum": ["yes", "no"],
-          "description": "Whether the device should be built"
+          "description": "Whether the device should be built (no with the config_str of a built board: built as that board, helper_scripts/db_twins.py)"
         },
         "secondary_mcu_image": {
           "type": "boolean",

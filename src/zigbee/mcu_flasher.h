@@ -9,7 +9,11 @@
  * wires from free module pads to the MCU's SWD pads. Only in builds with
  * SECONDARY_MCU_IMAGE, and dormant there unless the config names the pins
  * with the SW<clk><dio> token (e.g. SWD3D7): without it no pin is touched, no
- * attribute is added, and nothing else changes.
+ * attribute is added, and nothing else changes. Not in the 1 MB map's
+ * transition build (NO_MCU_FLASHER, src/telink/Makefile): it has neither this
+ * master nor the carried bootloader, ignores the token and leaves the NV items
+ * alone, so an armed install waits for the next build (user decision
+ * 2026-11-26).
  *
  * Jobs: the read-only surveys (survey_dp, survey_full) start with one write of
  * the control attribute; update_bootloader (and _force) writes the carried

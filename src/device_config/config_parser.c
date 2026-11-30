@@ -32,7 +32,7 @@
 #include "hal/system.h"
 #include "hal/zigbee.h"
 #include "hal/zigbee_ota.h"
-#ifdef SECONDARY_MCU_IMAGE
+#if defined(SECONDARY_MCU_IMAGE) && !defined(NO_MCU_FLASHER)
 #include "zigbee/mcu_flasher.h"
 #endif
 
@@ -386,8 +386,12 @@ void parse_config() {
 #ifdef SECONDARY_MCU_IMAGE
         } else if (entry[0] == 'S' && entry[1] == 'W') {
             // SW<clk><dio> - SWD pins towards the secondary MCU (mcu_flasher.c),
-            // e.g. SWD3D7. Without it the feature stays dormant.
+            // e.g. SWD3D7. Without it the feature stays dormant. Ignored by the
+            // transition build, which has no SWD master (NO_MCU_FLASHER): the
+            // pins stay untouched; the token stays in the config for the next build.
+#ifndef NO_MCU_FLASHER
             mcu_flasher_parse_token(entry);
+#endif
 #endif
 #ifdef HK_DIMMER
         } else if (entry[0] == 'H' && entry[1] == 'K') {
@@ -565,8 +569,13 @@ void parse_config() {
             cover_clusters[cover_clusters_cnt].cover_idx   = cover_clusters_cnt;
             cover_clusters_cnt++;
         } else if (entry[0] == 'i') {
+            // Ignored by a 1 MB flash map build, which keeps its own image type: with a 512 KB
+            // map's type it would be offered that map's images and take one, which reads its NV
+            // elsewhere (stale or none).
+#ifndef NV_MAP_1M
             uint32_t image_type = parse_int(entry + 1);
             hal_zigbee_set_image_type(image_type);
+#endif
         } else if (ALL_CONFIG_TOKENS && entry[0] == 'M') {
             for (int index = 0; index < switch_clusters_cnt; index++) {
                 switch_clusters[index].mode =

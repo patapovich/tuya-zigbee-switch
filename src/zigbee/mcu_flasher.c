@@ -2,6 +2,14 @@
  * also built without, for tests/test_open_dimmer_symbols.py). */
 #ifdef SECONDARY_MCU_IMAGE
 
+/* Never without the carried bootloader (secondary_mcu_boot.c): boot_page() would write
+ * blank pages as the bootloader, and auto_arm() starts an install on a factory MCU by
+ * itself. The transition build (NO_MCU_FLASHER) has neither; check_open_dimmer_symbols.py
+ * also refuses an ELF with this master and no bootloader array. */
+#ifdef NO_MCU_FLASHER
+#error "mcu_flasher.c in a NO_MCU_FLASHER build: it has no carried bootloader to write"
+#endif
+
 #include "mcu_flasher.h"
 
 #include <stddef.h>

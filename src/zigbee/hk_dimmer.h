@@ -14,14 +14,14 @@
  * MCU (DPs 1..5 / 7..11, power-on DP 14, levels 10..1000, answers as passive reports) and to Open
  * Dimmer 2.2.0 (its countdown DP 6 / 12, per-channel power-on 103 / 104, gestures 105 / 106, and
  * its settings 162..171: wall switch mode, level after a power cut, identify, start boost, fast
- * press) with 2.2.8's lamp compensation (172 / 173) and switch options (180), and it drives the
- * dimming MCU with Open Dimmer's fader (hk_fader.c), reads the wall switches (their changes go to
- * the module as active reports, as a factory MCU reports a switch, their gestures as Open
- * Dimmer's; a momentary switch acts as Open Dimmer's; enough presses of one ask for a network
- * reset) and the button (both channels; held 3 s and let go: the reset request 0x03), and shows
- * the network state on the LED. The module takes it as an Open Dimmer of a fixed build
- * (dimmer_cluster.c HK_OD_BUILD, dimmer_own_mcu()) that does not identify as one (version
- * 1.0.0). See docs/ts110e_hk_protocol.md.
+ * press) with 2.2.8's lamp compensation (172 / 173) and switch options (180), and with its own
+ * start boost level and fade (182..185); it drives the dimming MCU with Open Dimmer's fader
+ * (hk_fader.c), reads the wall switches (their changes go to the module as active reports, as a
+ * factory MCU reports a switch, their gestures as Open Dimmer's; a momentary switch acts as Open
+ * Dimmer's; enough presses of one ask for a network reset) and the button (both channels; held
+ * 3 s and let go: the reset request 0x03), and shows the network state on the LED. The module
+ * takes it as an Open Dimmer of a fixed build (dimmer_cluster.c HK_OD_BUILD, dimmer_own_mcu())
+ * that does not identify as one (version 1.0.0). See docs/ts110e_hk_protocol.md.
  *
  * Config token: HK<s1><s2><button><led>, e.g. HKB4C0C3C2 (pins as in other tokens; the switches
  * and the button are active low with the pull-up, the LED is active high). With DM2, WB1B7, Y9600.
@@ -81,6 +81,18 @@ uint8_t hk_dimmer_holding(uint8_t ch);
  * settings, from dark, the wall switch; not a hold, not an off on its way to dark): *value is
  * where its light is now (10..1000, within the channel's min..max). */
 uint8_t hk_dimmer_fading(uint8_t ch, uint16_t *value);
+
+/* DPs 182 / 183 and 184 / 185 (values; the first ones after Open Dimmer 2.2.8's, saved, in the
+ * dump): the start boost's level, % of the channel's output from its min to its max whatever the
+ * curve (1..100, 100 full: the boost as before), and its fade, ms from that level to where the
+ * light goes after the boost (0..HK_BOOST_FADE_MAX_MS in steps of HK_BOOST_FADE_STEP_MS, 0: at
+ * once). A value out of range is refused (the answer: the one kept). lightingBallastCfg 0xff13 /
+ * 0xff14 of the dimmer endpoints (dimmer_cluster.c). */
+#define HK_DP_BOOST_LEVEL_BASE    182
+#define HK_DP_BOOST_FADE_BASE     184
+#define HK_BOOST_LEVEL_FULL       100
+#define HK_BOOST_FADE_STEP_MS     50
+#define HK_BOOST_FADE_MAX_MS      1000
 
 #else
 

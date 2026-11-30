@@ -52,6 +52,11 @@ ZDMS16_2_EXTENDS = [
             f"romasku.dimmerExecuteIfOff({dimmer})",
             f"romasku.dimmerOnLevelLocal({dimmer})",
             f"romasku.dimmerBrightnessFadeTime({dimmer})",
+            # a remote's hold like the wall switch's (the 1 MB map's builds after the
+            # transition; shown as Open Dimmer settings): a new entity, none lost
+            f"romasku.dimmerRemoteHoldLocal({dimmer})",
+            # its remote double tap (the same attribute's bit 1): a new entity, none lost
+            f"romasku.dimmerRemoteDoubleTap({dimmer})",
             # the wall switch's bindings (dimmer-only builds; shown as Open Dimmer settings)
             f"romasku.dimmerBindSetting(bind_mode, {dimmer}, auto, off, mirror, remote)",
             f"romasku.dimmerBindSetting(double_press_action, {dimmer}, none, full, off, scene_1, scene_2)",
@@ -175,6 +180,8 @@ TS110E_EXTENDS = [
         f"romasku.dimmerFastPress({ch})",
         f"romasku.dimmerStartupLevel({ch})",
         f"romasku.dimmerStartBoost({ch})",
+        f"romasku.dimmerStartBoostLevel({ch})",        # the module's own: new entities, none lost
+        f"romasku.dimmerStartBoostFade({ch})",
         f"romasku.dimmerLongPressFromOff({ch})",
         f"romasku.dimmerDoubleTapFull({ch})",
         f"romasku.dimmerLampCompensation({ch})",

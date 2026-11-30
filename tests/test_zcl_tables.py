@@ -73,10 +73,44 @@ def test_the_zdms16_2_counts_and_headroom(tmp_path):
     # Dimmer build (0xff5f); per
     # dimmer Open Dimmer 2.2.8's lamp
     # compensation and custom curve (lightingBallastCfg 0xff11, 0xff12), the long press from off
-    # and the double tap (genOnOffSwitchCfg 0xff15, 0xff16), and per dimmer the 3 follow
-    # settings (genOnOffSwitchCfg 0xff17..0xff19).
+    # and the double tap (genOnOffSwitchCfg 0xff15, 0xff16), per dimmer the 3 follow
+    # settings (genOnOffSwitchCfg 0xff17..0xff19) and the remote hold (Level Control 0xff13).
     assert got == {"endpoints": (4, 8), "in_clusters": (17, 32), "out_clusters": (7, 32),
-                   "zcl_clusters": (24, 32), "attributes": (124, 128)}    # 23 + the SDK's OTA
+                   "zcl_clusters": (24, 32), "attributes": (126, 128)}    # 23 + the SDK's OTA
+
+
+# The ZDMS16-2's real builds, by src/telink/Makefile's flags (the stub's every-feature build above
+# only comes near them: it has HK_DIMMER, and neither NV_MAP_1M's 0xff60 nor DOWNLINK_HINT's
+# bench attribute 0xff62 of the debug builds). The normal builds on the 1 MB map have the
+# downlink hint and the remote hold (0xff13 per dimmer); the transition builds neither. The
+# debug normal build fills the attribute table: one attribute more in it, and the Telink HAL
+# leaves out the whole cluster that does not fit (zcl_tables_dropped).
+REAL_BUILDS = {
+    "normal": (["EXTRA_CFLAGS=-DDIMMER_ONLY -UHK_DIMMER -UMCU_FLASHER_DUMP -DNV_MAP_1M "
+                "-DDOWNLINK_HINT"], 114),
+    "normal_debug": (["EXTRA_CFLAGS=-DDIMMER_ONLY -UHK_DIMMER -DNV_MAP_1M -DDOWNLINK_HINT"], 128),
+    "transition": (["NO_MCU_FLASHER=1", "EXTRA_CFLAGS=-DDIMMER_ONLY -UHK_DIMMER -UMCU_FLASHER_DUMP "
+                    "-DNV_MAP_1M -DNVMIG_FROM_512K -UDIMMER_REMOTE_HOLD"], 109),
+    "transition_debug": (["NO_MCU_FLASHER=1", "EXTRA_CFLAGS=-DDIMMER_ONLY -UHK_DIMMER -DNV_MAP_1M "
+                          "-DNVMIG_FROM_512K -UDIMMER_REMOTE_HOLD"], 121),
+}
+
+
+@pytest.mark.parametrize("build", REAL_BUILDS)
+def test_the_zdms16_2_builds_attribute_tables(tmp_path, build):
+    args, attributes = REAL_BUILDS[build]
+    binary = tmp_path / "stub_device"
+    subprocess.run(["make", "-s", "-C", str(ROOT / "src/stub"), "build", f"BINARY={binary}", *args],
+                   check=True, capture_output=True)
+    board = boards()["MODULE_AVATTO_ZDMS16_2"]
+    run = tmp_path / "run"
+    run.mkdir()
+    out = subprocess.run([str(binary), "--device-config", board["config_str"], "--dp-config",
+                          dp_config_of(board), "--freeze-time"], input="q\n", capture_output=True,
+                         text=True, timeout=10, cwd=run).stderr
+    m = LINE.search(out)
+    assert m, out[-2000:]
+    assert (int(m.group(9)), int(m.group(10))) == (attributes, 128)
 
 
 def test_a_config_over_the_limits_is_said_so(tmp_path):

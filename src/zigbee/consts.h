@@ -69,7 +69,7 @@
 #define ZCL_ATTR_BASIC_STOCK_NV_LOG_PAGE_NO       0xff56 /* debug builds: the W4c log page to read */
 #define ZCL_ATTR_BASIC_STOCK_NV_LOG_PAGE          0xff57 /* debug builds: that page */
 #define ZCL_ATTR_BASIC_FACTORY_IDENTITY           0xff59 /* the factory name and MCU version (zigbee/factory_identity.h) */
-#define ZCL_ATTR_BASIC_STOCK_NV_WIPE              0xff58 /* debug builds: 0xA5..0xA8 empty the own network NV, restart (stock_nv.h) */
+#define ZCL_ATTR_BASIC_STOCK_NV_WIPE              0xff58 /* debug builds: 0xA5..0xA8 empty the own network NV and restart 500 ms on, unless another restart comes first (stock_nv.h) */
 /* 0xff5a, 0xff5b are taken on another branch (router diagnostics): not here. */
 #define ZCL_ATTR_BASIC_RESTART_EXCEPTION          0xff5c /* the stack exception that last restarted the module since its power-up, 0: none (telink/hal/zigbee_network.c) */
 #define ZCL_ATTR_BASIC_NWK_SECURITY               0xff5d /* the module's own NWK commands secured or not (zigbee/nwk_sec.h) */
@@ -77,6 +77,9 @@
 // Open Dimmer health report and build (see zigbee/tuya_mcu_ota.h)
 #define ZCL_ATTR_BASIC_MCU_HEALTH                 0xff48
 #define ZCL_ATTR_BASIC_MCU_BUILD                  0xff5f /* the build Open Dimmer said in its identity answer */
+#define ZCL_ATTR_BASIC_NV_MAP                     0xff60 /* the 1 MB flash map's start-up (zigbee/nv_map_log.h) */
+#define ZCL_ATTR_BASIC_NV_MAP_REARM               0xff61 /* debug transition builds: run the migration again (nv_map_log.h) */
+#define ZCL_ATTR_BASIC_DOWNLINK_HINT_BENCH        0xff62 /* debug router builds with the downlink hint: a black hole for one address (zigbee/downlink_hint.h) */
 #define ZCL_ATTR_BASIC_STATUS_LED_STATE           0xff01
 #define ZCL_ATTR_BASIC_MULTI_PRESS_RESET_COUNT    0xff02
 
@@ -165,6 +168,7 @@
 #define ZCL_ATTR_LEVEL_DEFAULT_MOVE_RATE                             0x0014
 #define ZCL_ATTR_LEVEL_ON_LEVEL_LOCAL                                0xff11 /* dimmer: OnLevel of the wall switch */
 #define ZCL_ATTR_LEVEL_BRIGHTNESS_FADE_TIME                          0xff12 /* dimmer: whole-range fade, 1/10 s */
+#define ZCL_ATTR_LEVEL_REMOTE_LOCAL                                  0xff13 /* dimmer: bound remotes like the wall switch (bits) */
 #define ZCL_ATTR_LEVEL_START_UP_CURRENT_LEVEL                        0x4000
 
 // Identify cluster
@@ -194,6 +198,8 @@
 #define ZCL_ATTR_BALLAST_START_BOOST                                 0xff10 /* ms (Open Dimmer) */
 #define ZCL_ATTR_BALLAST_LAMP_COMP                                   0xff11 /* levels (Open Dimmer 2.2.8) */
 #define ZCL_ATTR_BALLAST_CUSTOM_CURVE                                0xff12 /* 17 u16 (Open Dimmer 2.2.8) */
+#define ZCL_ATTR_BALLAST_START_BOOST_LEVEL                           0xff13 /* % (HK builds) */
+#define ZCL_ATTR_BALLAST_START_BOOST_FADE                            0xff14 /* ms (HK builds) */
 
 // Poll Control cluster
 #define ZCL_CLUSTER_POLL_CONTROL                                     0x0020

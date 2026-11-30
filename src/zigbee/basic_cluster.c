@@ -17,7 +17,7 @@
 #include "hal/system.h"
 #include "hal/tasks.h"
 #include <stddef.h>
-#ifdef SECONDARY_MCU_IMAGE
+#if defined(SECONDARY_MCU_IMAGE) && !defined(NO_MCU_FLASHER)
 #include "zigbee/mcu_flasher.h"
 #endif
 #ifdef BASIC_STOCK_NV
@@ -26,6 +26,12 @@
 #endif
 #ifdef BASIC_NWK_SEC
 #include "zigbee/nwk_sec.h"
+#endif
+#if BASIC_DOWNLINK_HINT_ATTRS
+#include "zigbee/downlink_hint.h"
+#endif
+#ifdef NV_MAP_1M
+#include "zigbee/nv_map_log.h"
 #endif
 
 #ifdef HAL_SILABS
@@ -74,7 +80,7 @@ void basic_cluster_callback_attr_write_trampoline(uint16_t attribute_id) {
         schedule_reboot(0);
     }
     dp_attr_on_write(attribute_id);
-#ifdef SECONDARY_MCU_IMAGE
+#if defined(SECONDARY_MCU_IMAGE) && !defined(NO_MCU_FLASHER)
     mcu_flasher_on_write(attribute_id);
 #endif
 #ifdef HK_DIMMER
@@ -95,6 +101,19 @@ void basic_cluster_callback_attr_write_trampoline(uint16_t attribute_id) {
 #if defined(BASIC_NWK_SEC) && defined(MCU_FLASHER_DUMP)
     if (attribute_id == ZCL_ATTR_BASIC_NWK_SEC_TEST) {
         nwk_sec_test_on_write();
+    }
+#endif
+#if BASIC_DOWNLINK_HINT_ATTRS
+    if (attribute_id == ZCL_ATTR_BASIC_DOWNLINK_HINT_BENCH) {
+        downlink_hint_bench_on_write();
+    }
+#endif
+#if defined(NV_MAP_1M) && defined(NVMIG_FROM_512K) && defined(MCU_FLASHER_DUMP)
+    if (attribute_id == ZCL_ATTR_BASIC_NV_MAP_REARM) {
+        if (nvmap_rearm(g_nvmap_rearm_cmd)) {
+            schedule_reboot(500);
+        }
+        g_nvmap_rearm_cmd = 0;
     }
 #endif
     if (tuya_mcu_diag_on_write(attribute_id) == TUYA_MCU_DIAG_CONTROL_QUERY_ALL) {
@@ -160,7 +179,7 @@ void basic_cluster_add_to_endpoint(zigbee_basic_cluster *cluster,
         attr_idx += tuya_mcu_diag_register(cluster->attr_infos, attr_idx);
         attr_idx += tuya_mcu_ota_register_attrs(cluster->attr_infos, attr_idx);
     }
-#ifdef SECONDARY_MCU_IMAGE
+#if defined(SECONDARY_MCU_IMAGE) && !defined(NO_MCU_FLASHER)
     attr_idx += mcu_flasher_register_attrs(cluster->attr_infos, attr_idx);
 #endif
 #ifdef HK_DIMMER
@@ -195,6 +214,21 @@ void basic_cluster_add_to_endpoint(zigbee_basic_cluster *cluster,
 #ifdef MCU_FLASHER_DUMP
     SETUP_ATTR(attr_idx, ZCL_ATTR_BASIC_NWK_SEC_TEST, ZCL_DATA_TYPE_UINT8, ATTR_WRITABLE,
                g_nwk_sec_test_cmd);
+    attr_idx++;
+#endif
+#endif
+#if BASIC_DOWNLINK_HINT_ATTRS
+    SETUP_ATTR(attr_idx, ZCL_ATTR_BASIC_DOWNLINK_HINT_BENCH, ZCL_DATA_TYPE_UINT32, ATTR_WRITABLE,
+               g_downlink_hint_bench);
+    attr_idx++;
+#endif
+#ifdef NV_MAP_1M
+    SETUP_ATTR(attr_idx, ZCL_ATTR_BASIC_NV_MAP, ZCL_DATA_TYPE_OCTET_STR, ATTR_READONLY,
+               g_nvmap_diag);
+    attr_idx++;
+#if defined(NVMIG_FROM_512K) && defined(MCU_FLASHER_DUMP)
+    SETUP_ATTR(attr_idx, ZCL_ATTR_BASIC_NV_MAP_REARM, ZCL_DATA_TYPE_UINT16, ATTR_WRITABLE,
+               g_nvmap_rearm_cmd);
     attr_idx++;
 #endif
 #endif

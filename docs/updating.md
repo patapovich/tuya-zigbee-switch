@@ -32,6 +32,18 @@ This page describes **converting** and **updating** supported devices **wireless
 9. **Check** for updates (blue cloud button) 
 10. **Start** the update (red download button)  
   Progress bar may get stuck at 100% - it's ok
+
+> [!CAUTION]  
+> **No power cut in the minutes after the transfer.** When the download ends, the device
+> restarts and the original firmware's boot loader (Tuya's) copies the new image into place.
+> A power cut during that copy can make this boot loader write over the module's whole 1 MB
+> flash: its identity (MAC address), radio calibration and keys too. The module is then lost,
+> and only a wired flash can bring it back, if at all (the identity and calibration only from
+> a dump of that same module). Keep the circuit on until the device shows up again (step 11):
+> do not switch the breaker off, do not work on the mains, and do not convert during a
+> thunderstorm. Found in the boot loader of the AVATTO ZDMS16-2 and the TS110E dimmer modules
+> (the same one); other Tuya Telink modules may have it too.
+
 11. **Permit join** when it's done (LED blinks if mapped correctly)
 12. **Interview** the device **`i`**  
   ⤷ option missing from ZHA, remove and re-pair if needed  

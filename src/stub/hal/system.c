@@ -9,6 +9,26 @@
 /* The stub has no Telink stack, so no stack exception ever restarts it. */
 uint8_t g_restart_exception;
 
+#ifdef NV_MAP_1M
+#include "zigbee/nv_map_log.h"
+
+/* A stub built as a 1 MB-map build (-DNV_MAP_1M): Basic 0xff60 as a start-up that found its NV
+ * (the Telink HAL's hal/nv_map.c fills it). */
+nvmap_diag_t g_nvmap_diag = { sizeof(nvmap_diag_t) - 1u, NVMAP_DIAG_FORMAT, NVMAP_R_TRUSTED,
+                              NVMAP_DONE_MIGRATED };
+
+#if defined(NVMIG_FROM_512K) && defined(MCU_FLASHER_DUMP)
+uint16_t g_nvmap_rearm_cmd;
+
+/* Basic 0xff61: taken (logged) unless 0, as the Telink HAL takes it on a migrated unit. */
+uint8_t nvmap_rearm(uint16_t n) {
+    io_log("NV_MAP", "rearm %u", n);
+    return n != 0;
+}
+
+#endif
+#endif
+
 void hal_system_reset(void) {
     io_log("SYSTEM",
            "System reset requested - performing graceful stub shutdown");

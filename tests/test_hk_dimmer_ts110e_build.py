@@ -1,8 +1,9 @@
 """The HK tests again on a stub built with the TS110E's flags: DIMMER_ONLY (with it the scenes and
-the wall switch's bindings) and HK_DIMMER, without SECONDARY_MCU_IMAGE (and without the stub's
-MCU dump). The stub of the other tests is built with SECONDARY_MCU_IMAGE as well, so a path the
-virtual MCU needs that sits in an Open Dimmer block of the image builds only (dimmer_cluster.c:
-DIMMER_OD_PATHS, not SECONDARY_MCU_IMAGE) would pass there and be missing on the TS110E.
+the wall switch's bindings) and HK_DIMMER, without SECONDARY_MCU_IMAGE (and without the stub's MCU
+dump and the ZDMS16-2's remote hold, DIMMER_REMOTE_HOLD). The stub of the other tests is built with
+SECONDARY_MCU_IMAGE as well, so a path the virtual MCU needs that sits in an Open Dimmer block of
+the image builds only (dimmer_cluster.c: DIMMER_OD_PATHS, not SECONDARY_MCU_IMAGE) would pass there
+and be missing on the TS110E.
 
 Left out: the tests that read the link's counters (Basic 0xff40, a part of the debug builds
 only, not of a release), and test_hk_dimmer_trace.py (the debug builds' trace in the link's log).
@@ -21,18 +22,20 @@ from pathlib import Path
 import pytest
 import test_factory_identity
 import test_hk_dimmer
+import test_hk_dimmer_boost
 import test_hk_dimmer_long_transitions
 import test_hk_dimmer_od_features
 import test_hk_dimmer_od_paths
 import test_hk_dimmer_od_switch
 
 ROOT = Path(__file__).resolve().parent.parent
-FLAGS = "EXTRA_CFLAGS=-DDIMMER_ONLY -USECONDARY_MCU_IMAGE -UMCU_FLASHER_DUMP"
+FLAGS = "EXTRA_CFLAGS=-DDIMMER_ONLY -USECONDARY_MCU_IMAGE -UMCU_FLASHER_DUMP -UDIMMER_REMOTE_HOLD"
 
 # All of test_hk_dimmer.py (but for the two that read the debug counters), of
 # test_hk_dimmer_od_paths.py, test_hk_dimmer_od_features.py (Open Dimmer 2.2.0's settings: their
-# attributes, the Identify and Multistate clusters) and test_hk_dimmer_od_switch.py (2.2.8's
-# lamp compensation and switch options among them).
+# attributes, the Identify and Multistate clusters), test_hk_dimmer_od_switch.py (2.2.8's
+# lamp compensation and switch options among them) and test_hk_dimmer_boost.py (the start
+# boost's level and fade, the module's own).
 DIAG = ("test_a_frame_the_uart_did_not_take_goes_again_as_it_was",
         "test_a_dp_the_virtual_mcu_does_not_keep_gets_no_answer")
 
@@ -49,7 +52,7 @@ def selected(module, words=None) -> list:
 
 TESTS = (selected(test_hk_dimmer) + selected(test_hk_dimmer_od_paths) +
          selected(test_hk_dimmer_od_features) + selected(test_hk_dimmer_od_switch) +
-         selected(test_hk_dimmer_long_transitions))
+         selected(test_hk_dimmer_long_transitions) + selected(test_hk_dimmer_boost))
 # test_factory_identity.py's TS110E ones (they take monkeypatch / tmp_path)
 IDENTITY = [f for name, f in inspect.getmembers(test_factory_identity, inspect.isfunction)
             if name.startswith("test_hk_")]
@@ -74,6 +77,7 @@ def test_the_selection_has_the_paths_of_this_build():
     assert "test_lamp_compensation_lowers_the_output_after_a_dim_down_only" in names
     assert "test_a_state_switch_closed_at_the_start_turns_the_light_on" in names
     assert "test_a_time_over_600_s_is_capped_at_600_s" in names
+    assert "test_the_boost_fades_down_to_the_level_in_its_fade_time" in names
 
 
 @pytest.mark.parametrize("test", TESTS, ids=lambda f: f.__name__)
@@ -99,15 +103,16 @@ def test_factory_identity_on_the_ts110e_flags(ts110e_stub, monkeypatch, tmp_path
 def test_the_ts110e_build_fits_the_zcl_tables(ts110e_stub, monkeypatch, tmp_path):
     """Its own layout (the other stub's has Open Dimmer's custom curve attribute too): per dimmer
     endpoint Identify and Multistate Input (the gestures), the 2.2.0 settings' attributes and
-    2.2.8's lamp compensation, long press from off and double tap; on Basic the custom curves, the
-    slow zones, the NWK command security and the restart exception (0xff5c); within the Telink
-    HAL's tables, with room left."""
+    2.2.8's lamp compensation, long press from off and double tap, the start boost's level and
+    fade (lightingBallastCfg 0xff13 / 0xff14); on Basic the custom curves, the slow zones, the NWK
+    command security and the restart exception (0xff5c); within the Telink HAL's tables, with
+    room left."""
     from test_hk_dimmer import TS110E, TS110E_DP_CONFIG
     from test_zcl_tables import counts
     monkeypatch.setenv("STUB_DEVICE", ts110e_stub)
     got = counts(tmp_path, TS110E, TS110E_DP_CONFIG)
     assert got == {"endpoints": (4, 8), "in_clusters": (17, 32), "out_clusters": (7, 32),
-                   "zcl_clusters": (24, 32), "attributes": (108, 128)}
+                   "zcl_clusters": (24, 32), "attributes": (112, 128)}
 
 
 # ---- the converter against this build's ZCL tables ------------------------------------------

@@ -1,15 +1,17 @@
 """Mgmt_Rtg_req answered from the routing table (src/telink/patch_sdk/zigbee/zdo/zdp.c.patch,
-backported from SDK 4.0.x) in every router build but the ZDMS16-2's: its image has no room left
-for it below the OTA limit, so src/telink/Makefile sets NO_MGMT_RTG_RSP for SECONDARY_MCU_IMAGE
-and that router answers NOT_SUPPORTED, as SDK 3.7.2.0 does (its routes are missing from
+backported from SDK 4.0.x) in every router build, the ZDMS16-2's normal build on the 1 MB map
+too, but the ZDMS16-2's transition build (left out there for room below the 512 KB map's OTA
+limit, as in its 512 KB-map builds): src/telink/Makefile sets NO_MGMT_RTG_RSP for a ROOM_512K
+build and that router answers NOT_SUPPORTED, as SDK 3.7.2.0 does (its routes are missing from
 Zigbee2MQTT's network map). The TS110E and every other router keep the answer.
 
-- the Makefile: the flag exactly for SECONDARY_MCU_IMAGE;
+- the Makefile: the flag exactly for ROOM_512K (the transition, and SECONDARY_MCU_IMAGE on the
+  512 KB map, which is no board's build);
 - the patch: the answer, its prototype and its row of g_zdpClientFunc under the flag, the
   permit-join row (the TCLK check's wrap, test_tclk_check.py) untouched;
-- the patched zdp.c compiled with tc32-gcc by the Makefile's own command for the ZDMS16-2, the
-  TS110E and a plain router: the function and the table row (cluster 0x0032) in the TS110E's and
-  the plain router's object only, the permit-join row in all;
+- the patched zdp.c compiled with tc32-gcc by the Makefile's own command for the ZDMS16-2's two
+  builds, the TS110E and a plain router: the function and the table row (cluster 0x0032) in all
+  but the transition's object, the permit-join row in all;
 - the check every board build runs on its linked ELF (helper_scripts/check_mgmt_rtg_symbol.py,
   Makefile check-mgmt-rtg): which way it is called per board, and what it says."""
 import re
@@ -30,12 +32,16 @@ CHECK = ROOT / "helper_scripts" / "check_mgmt_rtg_symbol.py"
 
 MGMT_RTG_REQ, MGMT_PERMIT_JOINING_REQ = 0x0032, 0x0036
 
-BOARDS = {   # board.mk's variables of each kind of build
+BOARDS = {   # board.mk's variables of each kind of build: the ZDMS16-2's two on the 1 MB map
+    # (OTA_LINK_VARS: FLASH_MAP=1M, the normal build and TRANSITION=1)
     "plain": {"DEVICE_TYPE": "router"},
     "ts110e": {"DEVICE_TYPE": "router", "DIMMER_ONLY": "1", "HK_DIMMER": "1"},
-    "zdms16_2": {"DEVICE_TYPE": "router", "DIMMER_ONLY": "1", "SECONDARY_MCU_IMAGE": "1"},
+    "zdms16_2": {"DEVICE_TYPE": "router", "DIMMER_ONLY": "1", "SECONDARY_MCU_IMAGE": "1",
+                 "FLASH_MAP": "1M"},
+    "zdms16_2_transition": {"DEVICE_TYPE": "router", "DIMMER_ONLY": "1", "SECONDARY_MCU_IMAGE": "1",
+                            "FLASH_MAP": "1M", "TRANSITION": "1"},
 }
-ANSWERS = {"plain": True, "ts110e": True, "zdms16_2": False}
+ANSWERS = {"plain": True, "ts110e": True, "zdms16_2": True, "zdms16_2_transition": False}
 
 
 def patched_zdp(tmp_path: Path) -> Path:
@@ -49,11 +55,18 @@ def patched_zdp(tmp_path: Path) -> Path:
 
 
 @pytest.mark.parametrize("board", BOARDS)
-def test_the_makefile_leaves_it_out_of_the_zdms16_2_only(board):
+def test_the_makefile_leaves_it_out_of_the_zdms16_2_transition_only(board):
     v = make_vars(**BOARDS[board])
     assert ("-DNO_MGMT_RTG_RSP" in v["DEVICE_DEFS"]) == (not ANSWERS[board])
     ed = make_vars(**{**BOARDS[board], "DEVICE_TYPE": "end_device"})
-    assert ("-DNO_MGMT_RTG_RSP" in ed["DEVICE_DEFS"]) == (board == "zdms16_2")   # no effect there
+    assert ("-DNO_MGMT_RTG_RSP" in ed["DEVICE_DEFS"]) == (not ANSWERS[board])   # no effect there
+
+
+def test_an_image_board_on_the_512k_map_leaves_it_out_too():
+    """No board's build (every board with an image is on the 1 MB map), but the 512 KB map's room:
+    as the transition."""
+    v = make_vars(DEVICE_TYPE="router", DIMMER_ONLY="1", SECONDARY_MCU_IMAGE="1")
+    assert "-DNO_MGMT_RTG_RSP" in v["DEVICE_DEFS"]
 
 
 def test_the_patch_puts_the_answer_under_the_flag(tmp_path):
@@ -110,7 +123,7 @@ def table(obj: Path) -> tuple[list[int], list[str]]:
 
 
 @pytest.mark.parametrize("board", BOARDS)
-def test_tc32_builds_answer_it_but_the_zdms16_2(tmp_path, board):
+def test_tc32_builds_answer_it_but_the_zdms16_2_transition(tmp_path, board):
     obj = tc32_object(tmp_path, board)
     syms = subprocess.run([str(TC32_BIN / "tc32-elf-nm"), str(obj)], capture_output=True,
                           text=True, check=True).stdout.split()
@@ -142,7 +155,7 @@ ROUTER = """\
 00013e40 t zdo_mgmtRtgIndicate
 0002fb20 R g_zdpClientFunc
 """
-ZDMS16_2 = """\
+NOT_ANSWERING = """\
 0002ca40 T zdo_mgmtPermitJoinIndicate
 00033684 R g_zdpClientFunc
 00015b88 T zdo_mgmtRtgIndicate_x
@@ -150,8 +163,8 @@ ZDMS16_2 = """\
 
 
 @pytest.mark.parametrize("listing, answers, ok", [
-    (ROUTER, True, True), (ROUTER, False, False), (ZDMS16_2, False, True), (ZDMS16_2, True, False),
-    ("", False, True), ("", True, False)])
+    (ROUTER, True, True), (ROUTER, False, False), (NOT_ANSWERING, False, True),
+    (NOT_ANSWERING, True, False), ("", False, True), ("", True, False)])
 def test_the_elf_check(tmp_path, listing, answers, ok):
     res = subprocess.run([sys.executable, "-I", str(CHECK), "--nm", fake_nm(tmp_path, listing),
                           "--answers" if answers else "--not-answers", str(tmp_path / "fw.elf")],

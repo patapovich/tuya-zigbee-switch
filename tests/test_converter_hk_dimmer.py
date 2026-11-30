@@ -128,6 +128,8 @@ def test_configure_reads_every_setting_the_ts110e_shows():
             f"read {ep}:genOnOffSwitchCfg:ff10+ff11",             # switch_mode, fast_press
             f"read {ep}:genLevelCtrl:startUpCurrentLevel",        # current_level_startup
             f"read {ep}:lightingBallastCfg:ff10+ff11",            # start_boost, lamp_compensation
+            f"read {ep}:lightingBallastCfg:ff13+ff14",            # start_boost_level / _fade: a
+                                                                  # build before them refuses it
             f"read {ep}:genOnOffSwitchCfg:ff15+ff16",             # long_press_from_off,
                                                                   # double_tap_full
             f"read {ep}:genOnOffSwitchCfg:ff12+ff13+ff14",        # the wall switch's bindings
@@ -182,7 +184,9 @@ HK_SETTINGS = ["execute_if_off", "on_level_local", "brightness_fade_time", "bind
                "power_on_behavior",
                # and 2.2.8's lamp compensation and switch options, its slow zones (the module's own)
                "lamp_compensation", "long_press_from_off", "double_tap_full", "fade_off_slow_zone",
-               "hold_slow_zone"]
+               "hold_slow_zone",
+               # the start boost's level and fade (the module's own)
+               "start_boost_level", "start_boost_fade"]
 
 
 def hk_converter(script: str):
@@ -281,6 +285,9 @@ def test_the_ts110e_open_dimmer_settings_are_written_with_any_version():
     await set("long_press_from_off", false), await set("double_tap_full", false, 2),
     await set("fade_off_slow_zone", 30, 2), await set("hold_slow_zone", 0),
     await set("hold_slow_zone", 101),
+    await set("start_boost_level", 30, 2), await set("start_boost_fade", 0.2),
+    await set("start_boost_level", 0), await set("start_boost_level", 30.5),
+    await set("start_boost_fade", 1.05), await set("start_boost_fade", ""),
 ])))();
 """)
     def w(ep, cluster, attr, value, kind):
@@ -297,7 +304,55 @@ def test_the_ts110e_open_dimmer_settings_are_written_with_any_version():
         [[["write", 1, "genBasic", {str(0xFF3D): {"value": 30, "type": 0x23}}]], {"fade_off_slow_zone": 30}],
         [[["write", 1, "genBasic", {str(0xFF3E): {"value": 0, "type": 0x23}}]], {"hold_slow_zone": 0}],
         "hold_slow_zone: an integer 0..100",
+        [w(2, "lightingBallastCfg", 0xFF13, 30, 0x20), {"start_boost_level": 30}],
+        [w(1, "lightingBallastCfg", 0xFF14, 200, 0x21), {"start_boost_fade": 0.2}],
+        "start_boost_level: an integer 1..100", "start_boost_level: an integer 1..100",
+        "start_boost_fade: 0..1 s", "start_boost_fade: 0..1 s",
     ]
+
+
+def test_the_start_boost_times_are_written_in_the_units_50_ms_steps():
+    """start_boost and start_boost_fade go to the nearest 50 ms (the virtual MCU keeps x / 50 and
+    nothing reports the attribute back): the state published is the time the unit keeps."""
+    out = hk_converter("""
+(async () => console.log(JSON.stringify([
+    await set("start_boost_fade", 0.07), await set("start_boost_fade", 0.08, 2),
+    await set("start_boost_fade", 0.975), await set("start_boost", 0.07), await set("start_boost", 0.33, 2),
+])))();
+""")
+    def w(ep, attr, value):
+        return [["write", ep, "lightingBallastCfg", {str(attr): {"value": value, "type": 0x21}}]]
+    assert out == [
+        [w(1, 0xFF14, 50), {"start_boost_fade": 0.05}],
+        [w(2, 0xFF14, 100), {"start_boost_fade": 0.1}],
+        [w(1, 0xFF14, 1000), {"start_boost_fade": 1}],
+        [w(1, 0xFF10, 50), {"start_boost": 0.05}],
+        [w(2, 0xFF10, 350), {"start_boost": 0.35}],
+    ]
+
+
+def test_the_ts110e_start_boost_level_and_fade():
+    """Per channel, config: the level in % of the output from min_level to max_level (1..100),
+    the fade in s (0..1 in steps of 0.05: the attribute's ms), taken from the module's reports;
+    start_boost says where they come in."""
+    out = hk_converter("""
+console.log(JSON.stringify({
+    exposes: exposes(dev).filter((x) => x.name.startsWith("start_boost_"))
+        .map((x) => [x.name, x.endpoint, x.value_min, x.value_max, x.value_step, x.unit, x.category]),
+    texts: Object.fromEntries(exposes(dev).filter((x) => x.name.startsWith("start_boost") && x.endpoint === "l1")
+        .map((x) => [x.name, x.description])),
+    reports: [fz("lightingBallastCfg", 1, {[0xff13]: 30}), fz("lightingBallastCfg", 2, {[0xff14]: 250})],
+}));
+""")
+    assert sorted(out["exposes"]) == sorted(
+        [["start_boost_level", ch, 1, 100, 1, "%", "config"] for ch in ("l1", "l2")] +
+        [["start_boost_fade", ch, 0, 1, 0.05, "s", "config"] for ch in ("l1", "l2")])
+    assert out["reports"] == [[{"start_boost_level_l1": 30}], [{"start_boost_fade_l2": 0.25}]]
+    texts = out["texts"]
+    assert "start_boost_level" in texts["start_boost"] and "start_boost_fade" in texts["start_boost"]
+    assert "min_level to max_level" in texts["start_boost_level"] and "100 = max_level" in texts["start_boost_level"]
+    assert "whatever dimming_curve" in texts["start_boost_level"]
+    assert "0 = at once" in texts["start_boost_fade"]
 
 
 def test_brightness_fade_time_on_the_ts110e_shows_unset_as_unset_and_2_s_as_2_s():

@@ -142,7 +142,11 @@ void stub_app_print_help(void) {
     puts("  swd_pin <sub> ...                     - Drive the SWD pin layer by "
          "hand");
     puts("  ssib [ram|nv|both <hex>]              - The stack's security record, byte 62");
+#ifndef END_DEVICE
+    puts("  link_status                           - The stack's 15 s link status, no check");
+#endif
     puts("  tclk upddev <status> <type> | tunnel  - An Update Device / the trust centre's tunnel");
+    puts("  dlhint frame|child|no_buffer|bench    - The downlink hint: a NWK frame, a child, ...");
     puts("  q, quit                               - Exit");
 }
 

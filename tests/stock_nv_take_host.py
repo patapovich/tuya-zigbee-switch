@@ -79,24 +79,9 @@ def factory_pair(address: bytes = TC, key_attr: int = 2, key_type: int = 0) -> b
     return address + LINK_KEY + bytes([key_attr, key_type, 1, 0]) + struct.pack("<II", 7, 9)
 
 
-TAKE_GLUE = r"""
-#include <stdint.h>
-#include <string.h>
-#include "zigbee/stock_nv.h"
-typedef uint8_t u8;
-typedef uint16_t u16;
-typedef uint32_t u32;
-#define NV_SUCC 0
-#define NV_ITEM_NOT_FOUND 1
-#define NV_MODULE_ZB_INFO 0
-#define NV_MODULE_APS 2
-#define NV_MODULE_KEYPAIR 7
-#define NV_ITEM_ZB_INFO 1
-#define NV_ITEM_APS_SSIB 4
-#define NV_ITEM_SS_KEY_PAIR 8
-#define FLASH_SIZE_1M 0x14
-#define CFG_FACTORY_RST_CNT 0x79000
-
+# The stand-in types and the commissioning settings the take uses (shared with
+# tests/nv_migrate_host.py, which runs the take over the real 1 MB-map NV).
+TAKE_TYPES = r"""
 /* stand-ins with the fields the take uses (the network information's sizes are the stand-in's
  * own: the synthetic NV's items have them); the security record's first 81 bytes are the
  * module's layout (what stock_nv_take_ss reads and writes), this build's key pointers after it */
@@ -117,6 +102,33 @@ static u8 keys[3][16];
 static struct { struct { struct { u8 *key; } tcLinkKey, distributeLinkKey, touchLinkKey; } linkKey; }
     bdb_commission_setting = { { { keys[0] }, { keys[1] }, { keys[2] } } };
 static struct { u8 nodeCommissioningCapability; } g_bdbAttrs;
+"""
+
+# The SDK's factory-reset flag (CFG_FACTORY_RST_CNT) of each flash map (proj/drivers/drv_nv.h):
+# the TS110E's 512 KB map, the ZDMS16-2's 1 MB map.
+RST_FLAG = {"512K": 0x79000, "1M": 0xFC000}
+
+TAKE_GLUE = r"""
+#include <stdint.h>
+#include <string.h>
+#include "zigbee/stock_nv.h"
+#define HAL_STUB
+#include "hal/tasks.h"
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+#define NV_SUCC 0
+#define NV_ITEM_NOT_FOUND 1
+#define NV_MODULE_ZB_INFO 0
+#define NV_MODULE_APS 2
+#define NV_MODULE_KEYPAIR 7
+#define NV_ITEM_ZB_INFO 1
+#define NV_ITEM_APS_SSIB 4
+#define NV_ITEM_SS_KEY_PAIR 8
+#define FLASH_SIZE_1M 0x14
+#define CFG_FACTORY_RST_CNT RST_FLAG_ADDR
+
+TAKE_TYPES
 
 /* the 1 MB flash (NOR: a write only clears bits) and this firmware's NV */
 static u8  flash[0x100000];
@@ -149,9 +161,30 @@ int nv_flashWriteNew(u8 single, u8 module, u8 item, u16 len, u8 *buf) {
 #ifdef LEAVE_RESTART
 void telink_zigbee_nv_reset(void);
 #endif
+#ifdef MCU_FLASHER_DUMP
+/* the debug wipe's world: the stack's outgoing NWK frame counter and its saves (the counter's own
+ * NV module, which nv_resetToFactoryNew keeps), the task it schedules (h_wipe runs it as the
+ * 500 ms pass) and the restart it ends in (reset.c's reboot_handler) */
+static struct { u32 outgoingFrameCounter; } ss_ib;
+static u32 counter_saved, counter_saves, counter_saves_at_reset;
+static int nv_resets;
+static hal_task_t *task;
+static u32 task_ms;
+int  nv_nwkFrameCountSaveToFlash(u32 frame_count) {
+    counter_saves++;
+    counter_saved = frame_count;
+    return 0;
+}
+void hal_tasks_schedule(hal_task_t *t, uint32_t delay_ms) { task = t; task_ms = delay_ms; }
+void reboot_handler(void *arg) { reboots++; }
+#endif
 int  nv_resetToFactoryNew(void) {
 #ifdef LEAVE_RESTART
     telink_zigbee_nv_reset();
+#endif
+#ifdef MCU_FLASHER_DUMP
+    nv_resets++;
+    counter_saves_at_reset = counter_saves;
 #endif
     memset(own, 0, sizeof(own));
     return 0;
@@ -231,8 +264,25 @@ int h_sizes(int which) { return which == 0 ? sizeof(zb_info_t) : which == 1 ? si
                                          : sizeof(ss_dev_pair_set_t); }
 int h_reboots(void) { return reboots; }
 #ifdef MCU_FLASHER_DUMP
-/* the debug wipe (Basic 0xff58: the magic - 0xA5) and the steering join's log record */
-void h_wipe(int kind) { g_stock_nv_wipe((u8)kind); }
+/* the debug wipe (Basic 0xff58: the magic - 0xA5): the write (h_wipe_write), then its task
+ * 500 ms later (h_wipe_run: the delay asked; 0 if none was), or both (h_wipe); and the steering
+ * join's log record */
+void h_wipe_write(int kind) { task = NULL; g_stock_nv_wipe((u8)kind); }
+int  h_wipe_run(void) {
+    hal_task_t *t = task;
+
+    task = NULL;
+    if (!t) return 0;
+    reboot_ms = task_ms;
+    t->handler(t->arg);
+    return reboot_ms;
+}
+void h_wipe(int kind) { h_wipe_write(kind); h_wipe_run(); }
+void h_counter_set(u32 c) { ss_ib.outgoingFrameCounter = c; }
+u32  h_counter_saved(void) { return counter_saved; }
+int  h_counter_saves(void) { return counter_saves; }
+int  h_counter_saves_at_reset(void) { return counter_saves_at_reset; }
+int  h_nv_resets(void) { return nv_resets; }
 void h_log_join(void) { stock_nv_log(STOCK_NV_LOG_JOIN, 1, 0); }
 int  h_log_stale(void) { return g_log_stale; }
 #endif
@@ -240,7 +290,7 @@ int  h_log_stale(void) { return g_log_stale; }
 
 TAKE_FUNCTIONS = ("stock_nv_read", "stock_nv_diag_network", "stock_nv_area", "stock_nv_marker",
                   "stock_nv_marker_write", "stock_nv_take_network")
-DEBUG_FUNCTIONS = ("stock_nv_log", "stock_nv_raw", "stock_nv_wipe")
+DEBUG_FUNCTIONS = ("stock_nv_log", "stock_nv_raw", "stock_nv_wipe_restart", "stock_nv_wipe")
 
 
 class Diag(ctypes.Structure):
@@ -261,14 +311,17 @@ def leave_restart_block(text: str) -> str:
     return m.group(0)
 
 
-def build_take(d: Path, debug: bool = False, leave: bool = False) -> ctypes.CDLL:
-    """leave: with the HAL's leave confirm (zdo_leave_confirmation_callback) and its flag."""
+def build_take(d: Path, debug: bool = False, leave: bool = False,
+               flash_map: str = "512K") -> ctypes.CDLL:
+    """leave: with the HAL's leave confirm (zdo_leave_confirmation_callback) and its flag;
+    flash_map: the map whose factory-reset flag the take reads (RST_FLAG)."""
     text = NETWORK_C.read_text()
     names = TAKE_FUNCTIONS[:-1] + (DEBUG_FUNCTIONS if debug else ()) + TAKE_FUNCTIONS[-1:]
     parts = ([log_vars_block(text)] if debug else []) + [function_text(text, n) for n in names]
     if leave:
         parts += [leave_restart_block(text), function_text(text, "zdo_leave_confirmation_callback")]
-    (d / "take.c").write_text(TAKE_GLUE.replace("TAKE_SOURCE", "\n".join(parts)))
+    (d / "take.c").write_text(TAKE_GLUE.replace("TAKE_TYPES", TAKE_TYPES).replace(
+        "RST_FLAG_ADDR", hex(RST_FLAG[flash_map])).replace("TAKE_SOURCE", "\n".join(parts)))
     so = d / "take.so"
     subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Werror", "-Wno-unused-function",
                     *(["-DMCU_FLASHER_DUMP"] if debug else []),
@@ -283,7 +336,10 @@ def build_take(d: Path, debug: bool = False, leave: bool = False) -> ctypes.CDLL
     lib.h_own_item.restype = ctypes.POINTER(ctypes.c_uint8 * 256)
     lib.h_own_item.argtypes = [ctypes.c_int]
     if debug:
-        lib.h_wipe.argtypes = [ctypes.c_int]
+        for name in ("h_wipe", "h_wipe_write"):
+            getattr(lib, name).argtypes = [ctypes.c_int]
+        lib.h_counter_set.argtypes = [ctypes.c_uint32]
+        lib.h_counter_saved.restype = ctypes.c_uint32
     flash = lib.h_flash().contents
     ctypes.memset(flash, 0xFF, len(flash))
     return lib

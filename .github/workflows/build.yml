@@ -128,6 +128,16 @@ jobs:
         source .venv/bin/activate
         make tools/update_supported_devices
 
+    # The pinned entries (zigbee2mqtt/ota/pinned_*.json): images kept in the index for good, the
+    # 1 MB flash map's transition build of the ZDMS16-2 (published once; units still on the 512 KB
+    # map take it). After the builds: an entry of this run that offers an image to the same units
+    # wins (the normal build's from_tuya over the transition's). Here, away from the build step,
+    # which the fork's build branch replaces (its fork-ci commit is cherry-picked on top).
+    - name: Merge the pinned OTA entries
+      run: |
+        source .venv/bin/activate
+        make tools/merge_pinned_ota_index
+
     - name: Commit changes
       run: |
         source .venv/bin/activate
@@ -148,7 +158,8 @@ jobs:
     # were checked against the files, so it names files that exist at every moment.
     # Undownloaded releases beyond the 10 newest of a prefix go (their tags stay). One run per
     # board (--bin-dir): every board's files have the same names. A board this build left out
-    # has no entry: its run publishes nothing.
+    # has no entry: its run publishes nothing. The pinned entries (--pinned) are an earlier
+    # build's: left alone, and their release is never deleted.
     - name: Publish OTA images as release assets
       if: github.repository == 'patapovich/tuya-zigbee-switch' && github.ref_name == 'home-dimmer_build'
       env:
@@ -157,16 +168,17 @@ jobs:
         source .venv/bin/activate
         INDEX_URL="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/zigbee2mqtt/ota/index_router.json"
         CHANGELOG="Build changelog: https://github.com/$GITHUB_REPOSITORY/blob/home-dimmer/docs/changelog_home_dimmer.md"
+        PINNED=(--pinned zigbee2mqtt/ota/pinned_router.json --pinned zigbee2mqtt/ota/pinned_router-FORCE.json)
         python3 helper_scripts/ota_release_assets.py \
           --repo "$GITHUB_REPOSITORY" --tag-prefix zdms16-2 --name "AVATTO ZDMS16-2" \
-          --bin-dir bin/router/MODULE_AVATTO_ZDMS16_2 \
+          --bin-dir bin/router/MODULE_AVATTO_ZDMS16_2 "${PINNED[@]}" \
           --commit "$(git rev-parse HEAD)" --keep 10 --index-url "$INDEX_URL" --link "$CHANGELOG" \
           --link "Open Dimmer and the install guide: https://github.com/patapovich/open-dimmer" \
           zigbee2mqtt/ota/index_router.json zigbee2mqtt/ota/index_router-FORCE.json
         # the TS110E's factory dimming MCU is kept: no MCU image in it
         python3 helper_scripts/ota_release_assets.py \
           --repo "$GITHUB_REPOSITORY" --tag-prefix ts110e-3mpwqzuu --name "Tuya TS110E (ZH-Z06)" \
-          --bin-dir bin/router/MODULE_TUYA_TS110E_3MPWQZUU --carried-image "" \
+          --bin-dir bin/router/MODULE_TUYA_TS110E_3MPWQZUU --carried-image "" "${PINNED[@]}" \
           --commit "$(git rev-parse HEAD)" --keep 10 --index-url "$INDEX_URL" --link "$CHANGELOG" \
           --link "The TS110E support: https://github.com/$GITHUB_REPOSITORY/blob/home-dimmer/docs/ts110e.md" \
           zigbee2mqtt/ota/index_router.json zigbee2mqtt/ota/index_router-FORCE.json

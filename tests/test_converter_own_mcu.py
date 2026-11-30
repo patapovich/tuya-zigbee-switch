@@ -180,10 +180,11 @@ console.log(JSON.stringify({
 """))
     assert out["oldHide"] == 3                  # as a stock MCU: shared power_on_behavior, mcu_firmware,
                                                 # nwk_command_security
-    assert out["oldShow"] == 18 + 23 + 6 + 8 + 6  # "show": every Open Dimmer setting, those of 2.2.0,
-                                                # the 6 binding settings and 2.2.8's lamp_compensation,
-                                                # custom_curve, long_press_from_off and double_tap_full,
-                                                # the 6 follow settings
+    assert out["oldShow"] == 18 + 23 + 6 + 8 + 6 + 4  # "show": every Open Dimmer setting, those of
+                                                # 2.2.0, the 6 binding settings and 2.2.8's
+                                                # lamp_compensation, custom_curve, long_press_from_off
+                                                # and double_tap_full, the 6 follow settings, the 4
+                                                # remote settings (hold, double tap; 1 MB map builds)
     assert out["newWins"] == [18, 3]
     assert out["oldShowStored"] == [{"dimming_curve_l1": "linear"}]
     assert out["options"] == [["open_dimmer_settings", ["auto", "show", "hide"], "Open Dimmer settings"],

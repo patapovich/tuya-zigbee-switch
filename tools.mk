@@ -5,6 +5,7 @@ help:
 	@echo ""
 	@echo "  Zigbee2MQTT:"
 	@echo "    clean_z2m_index        - Clear all Zigbee2MQTT OTA index files"
+	@echo "    merge_pinned_ota_index - Add the pinned entries (zigbee2mqtt/ota/pinned_*.json) to the index files"
 	@echo "    update_converters      - Generate Z2M converter files based on device database"
 	@echo "    freeze_ota_links       - Replace branch refs with commit hashes in OTA indices"
 	@echo ""
@@ -28,6 +29,16 @@ clean_z2m_index:
 	@echo "[]" > zigbee2mqtt/ota/index_end_device-FORCE.json
 	@echo "[]" > zigbee2mqtt/ota/index_router.json
 	@echo "[]" > zigbee2mqtt/ota/index_end_device.json
+
+# Add the pinned entries to the index files: images kept in the index for good (the 1 MB flash
+# map's transition build, board.mk TRANSITION=1), which clean_z2m_index empties with the rest.
+# After the builds: an entry of the builds that offers an image to the same units wins
+# (helper_scripts/make_z2m_ota_index.py --pinned). A pinned file that does not exist adds nothing.
+merge_pinned_ota_index:
+	@for t in router end_device; do for f in "" -FORCE; do \
+		python3 helper_scripts/make_z2m_ota_index.py --pinned zigbee2mqtt/ota/pinned_$$t$$f.json \
+			zigbee2mqtt/ota/index_$$t$$f.json || exit 1; \
+	done; done
 
 # Update Zigbee2MQTT converter files
 update_converters:

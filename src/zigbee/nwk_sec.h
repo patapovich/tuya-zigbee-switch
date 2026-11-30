@@ -11,20 +11,23 @@
  * without normalising it) stays through every restart, leave and join: the module's NWK
  * commands go out unsecured, routers of this firmware and Z-Stack drop them, and the coordinator
  * loses its routes to the module while its data still gets through. The HAL checks the flag at
- * every start-up and after every join or rejoin and puts it back (telink/hal/zigbee_network.c).
+ * every start-up and at every join or rejoin and puts it back (telink/hal/zigbee_network.c): on
+ * routers right before the stack's first link status after the join, which goes out before the
+ * stack tells the application of the join, and again at the join's commissioning SUCCESS.
  * Basic 0xff5d (enum8, read only; not on Silabs builds, which have no such check) tells what it
  * found: */
 #define NWK_SEC_UNSECURED            0 /* sent unsecured: a network without NWK security, or the
                                         * debug builds' test hook */
 #define NWK_SEC_SECURED              1
 #define NWK_SEC_REPAIRED_AT_START    2 /* this start-up found them unsecured and repaired it */
-#define NWK_SEC_REPAIRED_AT_JOIN     3 /* a join or rejoin found them unsecured and repaired it */
+#define NWK_SEC_REPAIRED_AT_JOIN     3 /* a join or rejoin found them unsecured and repaired it
+                                        * (on routers before its first link status) */
 
-/* Router builds with the trust centre link key check (TCLK_CHECK: not the ZDMS16-2): while
- * joining was open network-wide, the trust centre answered none of the last joins of children
- * through the module, so it most likely no longer reads the module's trust centre link key
- * (zigbee/tclk_check.h). It stands in for the state above until the trust centre answers again
- * or the module joins a network of its own; a rejoin keeps it. */
+/* Router builds with the trust centre link key check (TCLK_CHECK: not the ZDMS16-2's transition
+ * build): while joining was open network-wide, the trust centre answered none of the last joins
+ * of children through the module, so it most likely no longer reads the module's trust centre
+ * link key (zigbee/tclk_check.h). It stands in for the state above until the trust centre
+ * answers again or the module joins a network of its own; a rejoin keeps it. */
 #define NWK_SEC_TC_KEY_STALE         4
 
 extern uint8_t g_nwk_sec_state;
@@ -32,9 +35,11 @@ extern uint8_t g_nwk_sec_state;
 /* A check: the stack's security level and "secure all" flag now (the Telink HAL passes 0 also
  * for an active key slot that is none of the two, which it puts right with the flag); repaired:
  * the state to tell if the flag has to be put back (NWK_SEC_REPAIRED_AT_START or _AT_JOIN). 1:
- * the caller sets the flag (and saves it). A repair stays told until the next start-up. Inline:
- * the HAL's check is its only caller in an image (a function of its own cost the ZDMS16-2 image
- * 32 bytes more). */
+ * the caller sets the flag (and saves it). A repair stays told until the next start-up: a check
+ * that finds the flag set keeps the state, so the second check of one join (its SUCCESS, after
+ * the one before its first link status) keeps the 3 the first one told, and a join after a
+ * start-up's repair keeps the 2. Inline: the HAL's check is its only caller in an image (a
+ * function of its own cost the ZDMS16-2 image 32 bytes more). */
 static inline uint8_t nwk_sec_check_state(uint8_t level, uint8_t secure_all, uint8_t repaired) {
     if (level == 0) {
         /* a network without NWK security: nothing is secured, nothing to repair */

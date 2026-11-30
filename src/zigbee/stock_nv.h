@@ -142,10 +142,17 @@ typedef uint16_t (*stock_nv_raw_t)(uint8_t which, uint8_t *buf, uint16_t max);
 extern stock_nv_raw_t g_stock_nv_raw;
 
 /* Debug builds: a write of STOCK_NV_WIPE_MAGIC to Basic 0xff58 empties this firmware's network
- * NV (no leave is sent: the network keeps the device) and restarts, so the next start-up takes
- * the factory network again (a test of the take on a module whose factory NV is intact), unless
- * the module has been on a network of its own or left the network since that factory copy was
- * taken (STOCK_NV_STALE). The Telink start-up sets the hook (NULL elsewhere). */
+ * NV (no leave is sent: the network keeps the device) and restarts, 500 ms on and with the NWK
+ * frame counter saved first, as the stack's own leave does (telink/hal/zigbee_network.c
+ * stock_nv_wipe_restart: the factory-new start-up goes on after the last counter sent), so the
+ * next start-up takes the factory network again (a test of the take on a module whose factory
+ * NV is intact), unless the module has been on a network of its own or left the network since
+ * that factory copy was taken (STOCK_NV_STALE). The write only schedules it: the wipe needs the
+ * module up and with no other restart due in those 500 ms (a reboot another write scheduled,
+ * 300 ms on, a stack exception, a power cut drop it, the NV as it was). The bench checks that it
+ * ran: its STOCK_NV_LOG_LEAVE record (a = STOCK_NV_LOG_WIPE + kind) in the log, written just
+ * before the restart, and the take in 0xff55 after it. The Telink start-up sets the hook (NULL
+ * elsewhere). */
 #define STOCK_NV_WIPE_MAGIC                   0xA5u
 
 /* The same, and the SDK's factory-reset flag set before the restart (CFG_FACTORY_RST_CNT not

@@ -15,7 +15,10 @@
 #include "zigbee/factory_identity.h"
 #include "zigbee/stock_nv.h"
 #endif
-#ifdef SECONDARY_MCU_IMAGE
+
+/* The SWD master: the builds that carry an MCU image, not their transition build
+ * (NO_MCU_FLASHER, src/telink/Makefile), where an armed install waits in NV. */
+#if defined(SECONDARY_MCU_IMAGE) && !defined(NO_MCU_FLASHER)
 #include "zigbee/mcu_flasher.h"
 #endif
 #ifdef END_DEVICE
@@ -62,7 +65,7 @@ void app_init(void) {
     factory_identity_init(g_stock_nv_diag.flash_cap >= STOCK_NV_FLASH_CAP_1M ?
                           g_stock_nv_flash_read : NULL);
 #endif
-#ifdef SECONDARY_MCU_IMAGE
+#if defined(SECONDARY_MCU_IMAGE) && !defined(NO_MCU_FLASHER)
     mcu_flasher_early(); // an install armed for this power-up attaches now
 #endif
     tuya_mcu_app_init(); // secondary MCU devices only
@@ -79,7 +82,7 @@ void app_task() {
     poll_control_cluster_update();
 #endif
     tuya_mcu_app_task();
-#ifdef SECONDARY_MCU_IMAGE
+#if defined(SECONDARY_MCU_IMAGE) && !defined(NO_MCU_FLASHER)
     mcu_flasher_task();
 #endif
 

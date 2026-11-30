@@ -615,10 +615,15 @@ int main(void) {
     for (int i = 0; i < NV_LAYOUT_DIMMERS; i++) printf("dimmer_fade %d\n", NV_ITEM_DIMMER_BRIGHTNESS_FADE_TIME(i));
     for (int i = 0; i < NV_LAYOUT_DIMMERS; i++) printf("dimmer_bind %d\n", NV_ITEM_DIMMER_BIND(i));
     for (int i = 0; i < NV_LAYOUT_DIMMERS; i++) printf("dimmer_follow %d\n", NV_ITEM_DIMMER_FOLLOW(i));
+    for (int i = 0; i < NV_LAYOUT_DIMMERS; i++) printf("dimmer_remote_hold %d\n", NV_ITEM_DIMMER_REMOTE_LOCAL(i));
     printf("fixed %d\nfixed %d\nfixed %d\nfixed %d\nfixed %d\nfixed %d\nfixed %d\nfixed %d\n",
            NV_ITEM_CURRENT_VERSION_IN_NV, NV_ITEM_DEVICE_CONFIG, NV_ITEM_BASIC_CLUSTER_DATA,
            NV_ITEM_DEVICE_TYPE, NV_ITEM_MULTI_PRESS_RESET_COUNT, NV_ITEM_POLL_CONTROL_CONFIG,
            NV_ITEM_DP_CONFIG, NV_ITEM_DEVICE_CONFIG_EXT);
+    printf("single %d\nsingle %d\nsingle %d\nsingle %d\nsingle %d\n", NV_ITEM_MCU_FLASHER_JOB,
+           NV_ITEM_MCU_FLASHER_AUTO, NV_ITEM_SCENE_TABLE, NV_ITEM_CONFIG_SWD_DEFAULT,
+           NV_ITEM_FACTORY_IDENTITY);
+    printf("hk %d\nhk %d\nhk %d\n", NV_ITEM_HK_DIMMER, NV_ITEM_HK_CUSTOM, NV_ITEM_HK_BOOST);
     return 0;
 }
 """
@@ -645,7 +650,9 @@ def test_nv_item_ids_match_released_layout():
 
 def test_nv_item_ids_of_the_fork_are_frozen():
     """Ids the fork added after upstream's 34 (DP config, config ext, relay 6,
-    dimmer OnLevel, DefaultMoveRate, Options and wall switch OnLevel): devices updated over the air keep them."""
+    dimmer OnLevel, DefaultMoveRate, Options and wall switch OnLevel, and the single items: the
+    SWD master's, the scenes, the SWD token, the factory identity, the ZH-Z06's virtual MCU's):
+    devices updated over the air keep them."""
     ids = _nv_ids()
     assert ids["fixed"][-2:] == [35, 36]
     assert ids["relay"][5:] == [37]
@@ -656,6 +663,12 @@ def test_nv_item_ids_of_the_fork_are_frozen():
     assert ids["dimmer_fade"] == [54, 55, 56, 57]
     assert ids["dimmer_bind"] == [61, 62, 63, 64]
     assert ids["dimmer_follow"] == [69, 70, 71, 72]
+    # a remote's hold like the wall switch's (the ZDMS16-2's builds on the 1 MB map after the
+    # transition; no build before writes them)
+    assert ids["dimmer_remote_hold"] == [74, 75, 76, 77]
+    assert ids["single"] == [58, 59, 60, 65, 66]
+    # the ZH-Z06's virtual MCU: its state and settings, custom curves, start boosts' level and fade
+    assert ids["hk"] == [67, 68, 73]
 
 
 def test_nv_item_ids_are_unique():

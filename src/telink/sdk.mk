@@ -181,6 +181,12 @@ sdk-clean:
 # release (zcl_reporting.c: reports with an APS ACK, ours).
 SDK_PATCHED := zigbee/mac/mac_phy.c proj/drivers/drv_nv.c zigbee/bdb/bdb.c zigbee/zdo/zdp.c \
                zigbee/zcl/zcl_reporting.c
+# The 1 MB map's builds only (FLASH_MAP=1M, the ZDMS16-2): flash_list as a plain list of the
+# flash chips' MIDs, ~1.4 KB less (the patch says why that changes nothing); every other board's
+# image stays as it is.
+ifeq ($(FLASH_MAP),1M)
+SDK_PATCHED += platform/chip_8258/flash/flash_common.c
+endif
 SDK_PATCHED_OBJS := $(SDK_PATCHED:%.c=$(BUILD_DIR)/sdk/%.o)
 .SECONDARY: $(SDK_PATCHED:%.c=$(BUILD_DIR)/sdk_patched/%.c)
 

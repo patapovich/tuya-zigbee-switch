@@ -1,5 +1,6 @@
 #include "hal/zigbee.h"
 #include "hal/zigbee_ota.h"
+#include "stub/hal/stub.h"
 
 // ZCL data type constants for stub build
 #define ZCL_IEEE_ADDRESS_ATTRIBUTE_TYPE    0xF0
@@ -46,6 +47,12 @@ void hal_zigbee_init_ota() {
     // Stub implementation - no initialization needed
 }
 
+static uint16_t image_type_set; /* 0: the build's own (the stub has no OTA client) */
+
 void hal_zigbee_set_image_type(uint16_t image_type) {
-    // Stub implementation - image type setting not supported
+    image_type_set = image_type;
+}
+
+uint16_t stub_ota_image_type(void) {
+    return image_type_set;
 }

@@ -13,3 +13,5 @@ __pycache__
 *.pyc
 *.pyo
 *.pyd
+# pytest-xdist worker directories (tests/conftest.py)
+.xdist/

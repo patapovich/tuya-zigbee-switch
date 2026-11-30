@@ -2,9 +2,11 @@ import os
 import shutil
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Iterator, TypeVar
 
 import pytest
+import client
 from client import Event, StubProc
 
 from tests.zcl_consts import (
@@ -38,8 +40,35 @@ from tests.zcl_consts import (
     ZCL_CMD_WINDOW_COVERING_UP_OPEN,
 )
 
+# pytest-xdist (make tests PYTEST_ARGS="-n 4 --dist loadfile"): the stub and several tests use
+# paths relative to the working directory (./stub_nvm_data, ./build/stub/...), so every worker
+# runs in a directory of its own under .xdist/, the repository's top-level entries linked into
+# it: each worker has its own stub NV data, the builds stay shared.
+_XDIST_WORKER = os.environ.get("PYTEST_XDIST_WORKER")
+if _XDIST_WORKER:
+    _root = Path(__file__).resolve().parent.parent
+    _workdir = _root / ".xdist" / _XDIST_WORKER
+    _workdir.mkdir(parents=True, exist_ok=True)
+    for _entry in _root.iterdir():
+        if _entry.name in (".xdist", ".git", "stub_nvm_data"):
+            continue
+        _link = _workdir / _entry.name
+        if not _link.is_symlink() and not _link.exists():
+            _link.symlink_to(_entry)
+    shutil.rmtree(_workdir / "stub_nvm_data", ignore_errors=True)
+    os.chdir(_workdir)
+
 DEBOUNCE_MS = 50  # Must match DEBOUNCE_DELAY_MS in button.h
 MINIMUM_SWITCH_TIME_MS = 200
+
+
+@pytest.fixture(autouse=True)
+def stop_leftover_stubs():
+    """Stop the stubs a test (or its function-scoped fixtures) started and left running. Stubs of
+    module- or session-scoped fixtures were started before this fixture and are kept."""
+    before = {id(p) for p in client.STARTED}
+    yield
+    client.stop_started_since(before)
 
 
 @pytest.fixture(autouse=True)

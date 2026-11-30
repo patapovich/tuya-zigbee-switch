@@ -3,6 +3,8 @@
 #include "device_config/reset.h"
 #include "stub/hal/stub.h"
 #include "stub/machine_io.h"
+#include "hal/timer.h"
+#include "zigbee/downlink_hint.h"
 #include "zigbee/nwk_sec.h"
 #include "zigbee/tclk_check.h"
 #include <stdint.h>
@@ -65,8 +67,10 @@ static hal_group_removed_callback_t group_removed_callback = NULL;
  * Telink HAL do (telink/hal/zigbee_network.c):
  * - a start-up on a network takes NV's (none: the factory-new values, level 5, the flag, slot 0
  *   and the default trust centre link key's flag); a factory-new one takes those always; then the
- *   start-up's check;
- * - a join saves RAM's (the commissioning save), then the join's check;
+ *   start-up's check, then (a router) the stack's start as a router and its first link status
+ *   (below);
+ * - a join or rejoin: (a router) the stack's start as a router and its first link status, then
+ *   the commissioning save of RAM's record, then the check of the commissioning SUCCESS;
  * - a leave empties the NV (nv_resetToFactoryNew) and keeps RAM's (where the module restarts
  *   after its leave, device_config/reset.c, the restart comes before any join). */
 #define STUB_SSIB_FILE     "./stub_nvm_data/ssib.bin"
@@ -132,6 +136,41 @@ static void ssib_check(uint8_t repaired) {
         ssib_save(ss_byte);
     }
     io_evt("nwk_sec_repaired state=%u ssib=0x%02X", g_nwk_sec_state, ss_byte);
+}
+
+/* The router's link status as the Telink stack sends it (tl_zbNwkSendLinkStatus): secured
+ * while the record has a level and the "secure all" flag (and a network key, not modelled
+ * here), read when it is sent. The stack sends the first one at once when it starts as a router
+ * (zdo_startup_complete -> tl_zbNwkLinkStatusStart: after a start-up on a network, after a
+ * join once the network key has come, after a rejoin), before it tells the application, so
+ * before a join's commissioning SUCCESS; the Telink HAL checks the flag right before it (its
+ * wrap of tl_zbNwkLinkStatusStart, telink/hal/zigbee_network.c). Then one every 15 s from the
+ * stack's timer, inside the library, where no check runs: the stub command link_status.
+ * Counted since the stub's start, all and the unsecured ones (stub command ssib). The
+ * end-device library has no link status and the HAL no wrap there: the end-device stub sends
+ * none, and a join's only check is its SUCCESS's, after the commissioning save. */
+static unsigned link_status_sent;
+static unsigned link_status_unsecured;
+
+void stub_zigbee_link_status(void) {
+    unsigned secured = (ss_byte & 7u) && (ss_byte & STUB_SS_SEC_ALL);
+
+    link_status_sent++;
+    link_status_unsecured += !secured;
+    io_evt("nwk_link_status secured=%u", secured);
+}
+
+unsigned stub_zigbee_link_statuses(bool unsecured) {
+    return unsecured ? link_status_unsecured : link_status_sent;
+}
+
+/* The stack's start as a router: the HAL's check (the wrap; a start-up's check has run before),
+ * then the first link status. */
+static void link_status_start(void) {
+#ifndef END_DEVICE
+    ssib_check(NWK_SEC_REPAIRED_AT_JOIN);
+    stub_zigbee_link_status();
+#endif
 }
 
 #ifdef MCU_FLASHER_DUMP
@@ -239,6 +278,9 @@ void hal_zigbee_init(hal_zigbee_endpoint *ep_list, uint8_t ep_count) {
               nv >= 0 ? (uint8_t)nv : STUB_SS_FRESH;
     ss_started = true;
     ssib_check(NWK_SEC_REPAIRED_AT_START);
+    if (network_status == HAL_ZIGBEE_NETWORK_JOINED) {
+        link_status_start();   /* the start bdb_init() asked for */
+    }
 }
 
 hal_zigbee_network_status_t hal_zigbee_get_network_status(void) {
@@ -438,7 +480,9 @@ void stub_zigbee_set_network_status(hal_zigbee_network_status_t status) {
 
     network_status = status;
     if (joins) {
+        link_status_start();
         ssib_save(ss_byte);   /* the commissioning save */
+        /* the commissioning SUCCESS */
         ssib_check(NWK_SEC_REPAIRED_AT_JOIN);
         if (steered) {
             tclk_check_ok();  /* a join of its own: a new trust centre link key */
@@ -623,4 +667,65 @@ void stub_simulate_zigbee_attribute_write(uint8_t endpoint, uint16_t cluster_id,
     if (attr_change_callback) {
         attr_change_callback(endpoint, cluster_id, attribute_id);
     }
+}
+
+/* The downlink hint's platform (zigbee/downlink_hint.h), as telink/hal/downlink_hint.c has it:
+ * the stack's second counter, its neighbour table's end device children (here a list the tests
+ * set), the trust centre's IEEE address (an invented one, as on air) and the NWK status, logged
+ * (the stack's buffer pool can be made to run dry for the next few). */
+#define STUB_DOWNLINK_HINT_CHILDREN    16
+
+static uint16_t      s_dh_children[STUB_DOWNLINK_HINT_CHILDREN];
+static uint8_t       s_dh_children_n;
+static uint32_t      s_dh_no_buffer;
+static const uint8_t s_dh_tc_ieee[8] = { 0x01, 0x00, 0x00, 0x00, 0x00, 0x4B, 0x12, 0x00 };
+
+uint32_t downlink_hint_now_s(void) {
+    return hal_millis() / 1000u;
+}
+
+uint8_t downlink_hint_is_child(uint16_t addr) {
+    for (uint8_t i = 0; i < s_dh_children_n; i++) {
+        if (s_dh_children[i] == addr) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+uint8_t downlink_hint_is_tc(const uint8_t *ieee) {
+    return !memcmp(ieee, s_dh_tc_ieee, sizeof(s_dh_tc_ieee));
+}
+
+uint8_t downlink_hint_send(uint16_t child) {
+    if (s_dh_no_buffer) {
+        s_dh_no_buffer--;
+        io_evt("nwk_status_no_buffer addr=0x%04X", child);
+        return 0;
+    }
+    io_evt("nwk_status dst=0x0000 status=0x%02X addr=0x%04X", DOWNLINK_HINT_STATUS, child);
+    return 1;
+}
+
+int stub_downlink_hint_child(uint16_t addr, bool is_child) {
+    for (uint8_t i = 0; i < s_dh_children_n; i++) {
+        if (s_dh_children[i] == addr) {
+            if (!is_child) {
+                s_dh_children[i] = s_dh_children[--s_dh_children_n];
+            }
+            return 0;
+        }
+    }
+    if (!is_child) {
+        return 0;
+    }
+    if (s_dh_children_n == STUB_DOWNLINK_HINT_CHILDREN) {
+        return -1;
+    }
+    s_dh_children[s_dh_children_n++] = addr;
+    return 0;
+}
+
+void stub_downlink_hint_no_buffer(uint32_t count) {
+    s_dh_no_buffer = count;
 }

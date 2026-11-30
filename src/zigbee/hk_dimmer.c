@@ -328,6 +328,22 @@ typedef char   hk_nv_sizes_tell_the_layouts[
          sizeof(hk_nv_t) % HK_NV_V4_SIZE != 0 && sizeof(hk_nv_t) % HK_NV_V3_SIZE != 0 &&
          sizeof(hk_nv_t) == offsetof(hk_nv_t, spare) + 1) ? 1 : -1];
 
+/* The start boosts' level and fade (NV_ITEM_HK_BOOST, its version first): an item of their own,
+ * so the layout 5 item stays the one a build before them reads (a layout 6 item a build of
+ * layout 5 would not take: the Telink read finds it by its size). None stored (a unit updated
+ * from such a build): HK_BOOST_LEVEL_FULL and no fade, the boost as before, and nothing written
+ * until one of them changes. A later version: a size that is no multiple of this one, read
+ * first (as the layouts of nv_load). */
+#define HK_BOOST_NV_VERSION    1
+
+typedef struct {
+    uint8_t version;
+    uint8_t level[HK_CHANNELS];      /* % of min..max (DPs 182 / 183) */
+    uint8_t fade50[HK_CHANNELS];     /* its fade / HK_BOOST_FADE_STEP_MS (DPs 184 / 185) */
+    uint8_t spare[3];                /* 0: no padding, every byte compared (nv_store) */
+} hk_boost_nv_t;
+typedef char hk_boost_nv_has_no_padding[sizeof(hk_boost_nv_t) == 8 ? 1 : -1];
+
 /* ---- gestures: Open Dimmer's (open-dimmer src/gesture_core.h / gesture_core.c, keep in sync)
  * of a momentary wall switch, fed with its events as Open Dimmer's input_core.h has them
  * (button_t's press, release, long press and the release after it). The light does not wait
@@ -477,6 +493,8 @@ static hal_gpio_pin_t g_button_pin = HAL_INVALID_PIN;
 static hal_gpio_pin_t g_led_pin    = HAL_INVALID_PIN;
 static hk_nv_t        g_nv;
 static hk_nv_t        g_nv_saved;
+static hk_boost_nv_t  g_boost;
+static hk_boost_nv_t  g_boost_saved;
 static hk_channel_t   g_ch[HK_CHANNELS];
 static uint8_t        g_ch_index[HK_CHANNELS] = { 0, 1 };
 static button_t       g_button;
@@ -753,20 +771,33 @@ static uint8_t nv_busy(void) {
     return 0;
 }
 
-/* force: now, also while a fade runs (before a planned restart). */
+/* force: now, also while a fade runs (before a planned restart). Each item only when it changed
+ * (the boosts' item mostly never: nv_load). */
 static void nv_store(uint8_t force) {
     hk_nv_t img;
 
     nv_image(&img);
-    if (memcmp(&img, &g_nv_saved, sizeof(img)) == 0) {
+    uint8_t state = memcmp(&img, &g_nv_saved, sizeof(img)) != 0;
+    uint8_t boost = memcmp(&g_boost, &g_boost_saved, sizeof(g_boost)) != 0;
+
+    if (!state && !boost) {
         return;
     }
     if (!force && nv_busy()) {
         nv_schedule(HK_NV_BUSY_MS);
         return;
     }
-    if (hal_nvm_write(NV_ITEM_HK_DIMMER, sizeof(img), (uint8_t *)&img) == HAL_NVM_SUCCESS) {
+    if (state &&
+        hal_nvm_write(NV_ITEM_HK_DIMMER, sizeof(img), (uint8_t *)&img) == HAL_NVM_SUCCESS) {
         g_nv_saved = img;
+        state      = 0;
+    }
+    if (boost && hal_nvm_write(NV_ITEM_HK_BOOST, sizeof(g_boost), (uint8_t *)&g_boost) ==
+        HAL_NVM_SUCCESS) {
+        g_boost_saved = g_boost;
+        boost         = 0;
+    }
+    if (!state && !boost) {
         g_nv_tries = 0;
     } else if (!force && ++g_nv_tries < HK_NV_TRIES) {
         nv_schedule(HK_NV_RETRY_MS);
@@ -870,6 +901,23 @@ static void nv_load(void) {
     g_nv.spare = 0;
     nv_image(&g_nv_saved);
 
+    /* The boosts' level and fade, each within its range (else as before: full, at once). */
+    if (hal_nvm_read(NV_ITEM_HK_BOOST, sizeof(g_boost), (uint8_t *)&g_boost) != HAL_NVM_SUCCESS ||
+        g_boost.version != HK_BOOST_NV_VERSION) {
+        memset(&g_boost, 0, sizeof(g_boost));
+    }
+    g_boost.version = HK_BOOST_NV_VERSION;
+    memset(g_boost.spare, 0, sizeof(g_boost.spare));
+    for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
+        if (!g_boost.level[ch] || g_boost.level[ch] > HK_BOOST_LEVEL_FULL) {
+            g_boost.level[ch] = HK_BOOST_LEVEL_FULL;
+        }
+        if (g_boost.fade50[ch] > HK_BOOST_FADE_MAX_MS / HK_BOOST_FADE_STEP_MS) {
+            g_boost.fade50[ch] = 0;
+        }
+    }
+    g_boost_saved = g_boost;
+
     memset(&g_custom_nv, 0, sizeof(g_custom_nv));
     hal_nvm_read(NV_ITEM_HK_CUSTOM, sizeof(g_custom_nv), (uint8_t *)&g_custom_nv);
     for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
@@ -888,11 +936,39 @@ static void nv_load(void) {
 typedef char hk_dark_wait_past_the_hold_time[
         DIM_HOLD_DARK_WAIT_MS >= HK_LONG_PRESS_MS + 200 ? 1 : -1];
 
+/* The start boost's level as a fader value: the lowest one that goes out that % of the way from
+ * the channel's min's output to its max's (hk_duty), so the % is of the output whatever the curve
+ * (30 % of min_level 40 .. max_level 200: 88); the curves and custom tables never fall, so a
+ * binary search finds it (10 steps over 10..1000). 100 %: DIM_VALUE_MAX, the max, as before. */
+static uint16_t boost_value(uint8_t ch) {
+    const hk_channel_nv_t *c = &g_nv.ch[ch];
+    uint16_t lo = c->min, hi = c->max;
+
+    if (g_boost.level[ch] >= HK_BOOST_LEVEL_FULL) {
+        return DIM_VALUE_MAX;
+    }
+    uint32_t d0   = hk_duty(ch, lo);
+    uint32_t want = d0 + ((hk_duty(ch, hi) - d0) * g_boost.level[ch] + HK_BOOST_LEVEL_FULL / 2) /
+                    HK_BOOST_LEVEL_FULL;
+
+    while (lo < hi) {
+        uint16_t mid = (uint16_t)((lo + hi) / 2u);
+
+        if (hk_duty(ch, mid) < want) {
+            lo = (uint16_t)(mid + 1u);
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
 /* The fader's profile from the channel's settings (Open Dimmer's dimmer.c apply: the slow zones
  * are % of its min..max, from 2.2.8), its start boost and its floor (the minimum). This module's
  * own: hold_time is the hold's full rate over min..max (as in its builds before the fader; Open
  * Dimmer's is over the whole 0..1000), so a narrowed range holds at the same pace; the slow zone
- * still slows it to DIM_HOLD_BOTTOM_Q at the minimum. */
+ * still slows it to DIM_HOLD_BOTTOM_Q at the minimum. And the start boost's level (boost_value)
+ * and its fade down. */
 static void profile_set(uint8_t ch) {
     const hk_channel_nv_t *c = &g_nv.ch[ch];
     dim_fader_t *          f = &g_ch[ch].f;
@@ -907,6 +983,9 @@ static void profile_set(uint8_t ch) {
     f->prof.hold_span = (uint16_t)(f->prof.hold_span * range / 1000u);
     f->prof.boost_ms  = (uint16_t)(g_nv.boost50[ch] * HK_BOOST_STEP_MS);
     f->floor          = c->min;
+
+    f->prof.boost_value   = boost_value(ch);
+    f->prof.boost_fade_ms = (uint16_t)(g_boost.fade50[ch] * HK_BOOST_FADE_STEP_MS);
 }
 
 /* Where the channel's light is now on its way (a value, 0: dark): a timed move's even position
@@ -1083,11 +1162,16 @@ static uint8_t finger(const hk_channel_t *r) {
     return r->holding && r->hold_press;
 }
 
-/* The level the channel shows: under the finger where the hold is (it is taken at its end). */
+/* The level the channel shows: under the finger where the hold is (it is taken at its end; in a
+ * hold from dark's start boost and its fade: its minimum, where the boost goes, as its release
+ * would take). */
 static uint16_t shown_value(uint8_t ch) {
     const hk_channel_t *r = &g_ch[ch];
 
-    return finger(r) ? clamp_value(&g_nv.ch[ch], r->f.current) : g_nv.ch[ch].value;
+    if (!finger(r)) {
+        return g_nv.ch[ch].value;
+    }
+    return clamp_value(&g_nv.ch[ch], r->f.boost_left ? r->f.hold_lo : r->f.current);
 }
 
 /* Both channels' on bits into the kept byte, for a reset of the module alone. */
@@ -1505,6 +1589,16 @@ static void add_od_dp(uint8_t *f, uint8_t ch, uint8_t k) {
     add_dp(f, (uint8_t)HK_DP_OD(k, ch), DP_TYPE_VALUE, od_value(ch, k));
 }
 
+/* A start boost's level (DP 182 / 183: %) or fade (184 / 185: ms) as its DP has it. */
+#define HK_DP_BOOST_END    (HK_DP_BOOST_FADE_BASE + HK_CHANNELS)
+
+static void add_boost_dp(uint8_t *f, uint8_t dpid) {
+    uint8_t ch = (uint8_t)((dpid - HK_DP_BOOST_LEVEL_BASE) & 1u);
+
+    add_dp(f, dpid, DP_TYPE_VALUE, dpid < HK_DP_BOOST_FADE_BASE ? g_boost.level[ch]
+           : g_boost.fade50[ch] * (uint32_t)HK_BOOST_FADE_STEP_MS);
+}
+
 static void add_channel_dp(uint8_t *f, uint8_t ch, uint8_t which) {
     const hk_channel_nv_t *c = &g_nv.ch[ch];
     uint8_t dpid             = (uint8_t)(HK_DP_BASE(ch) + which);
@@ -1748,6 +1842,24 @@ static void write_dp(uint8_t *f, uint8_t dpid, const uint8_t *v, uint16_t len) {
         add_dp(f, HK_DP_SWITCH_OPTS, DP_TYPE_VALUE, g_nv.switch_opts);
         return;
     }
+    if (dpid >= HK_DP_BOOST_LEVEL_BASE && dpid < HK_DP_BOOST_END) {
+        /* The start boost's level (1..100 %) or fade (steps of 50 ms): the fader takes it with
+         * the next change (apply's profile_set), a boost under way from there on. */
+        uint8_t  ch = (uint8_t)((dpid - HK_DP_BOOST_LEVEL_BASE) & 1u);
+        uint32_t x  = unit_value(v, len);
+
+        if (dpid < HK_DP_BOOST_FADE_BASE) {
+            if (x && x <= HK_BOOST_LEVEL_FULL) {
+                g_boost.level[ch] = (uint8_t)x;
+                nv_changed();
+            }
+        } else if (x <= HK_BOOST_FADE_MAX_MS) {
+            g_boost.fade50[ch] = (uint8_t)(x / HK_BOOST_FADE_STEP_MS);
+            nv_changed();
+        }
+        add_boost_dp(f, dpid);
+        return;
+    }
     for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
         if (dpid < HK_DP_BASE(ch) || dpid > HK_DP_BASE(ch) + HK_DP_COUNTDOWN) {
             continue;
@@ -1880,7 +1992,7 @@ static void handle_frame(uint16_t seq, uint8_t cmd, const uint8_t *data, uint16_
         /* Per channel its DPs 1..6 / 7..12 and Open Dimmer's (as its dimmer_report_all:
          * power-on, the settings 162.., the lamp compensation; not identify, the gestures or the
          * transition time); DP 14, the switch options (180) and this module's settings after
-         * them. */
+         * them (0x70.., the start boosts' level and fade 182..185). */
         for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
             f = out_frame_begin(CMD_REPORT_PASSIVE, seq);
             if (f == NULL) {
@@ -1911,6 +2023,9 @@ static void handle_frame(uint16_t seq, uint8_t cmd, const uint8_t *data, uint16_
             }
             for (uint8_t ch = 0; ch < HK_CHANNELS; ch++) {
                 add_dp(f, HK_DP_CURVE(ch), DP_TYPE_ENUM, g_nv.curve[ch]);
+            }
+            for (uint8_t dp = HK_DP_BOOST_LEVEL_BASE; dp < HK_DP_BOOST_END; dp++) {
+                add_boost_dp(f, dp);
             }
             out_frame_end(f);
         }
@@ -2107,6 +2222,12 @@ static void hold_begin(uint8_t ch, int8_t dir, uint8_t from_dark) {
         return;
     }
     profile_set(ch);    /* a lit hold: the settings as they are now (no apply since a write) */
+    if (from_dark != 1 && r->f.boost_left) {
+        /* A lit hold during a start boost or its fade (one from dark without the rise, or right
+         * after an on from dark): from where the boost goes, as one at its end, not from the
+         * boost's level (the hold ends the boost). */
+        r->f.current = fade_at(ch);
+    }
     uint16_t at  = from_dark == 2 ? c->value : r->f.current;
     uint8_t  seq = r->lrn_t1 && now - r->lrn_t1 <= HOLD_SEQ_MS;
 

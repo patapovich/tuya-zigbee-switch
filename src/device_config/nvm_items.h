@@ -78,4 +78,15 @@
  * off level, 3 bytes): 69..72. */
 #define NV_ITEM_DIMMER_FOLLOW(dimmer_idx)    (69 + (dimmer_idx))
 
+/* The ZH-Z06 dimmers' virtual MCU: its start boosts' level and fade. An item of its own, not a
+ * layout 6 of NV_ITEM_HK_DIMMER: a build before it (a downgrade) reads its layout 5 item as
+ * ever, which it would not find in a layout 6 one (hk_dimmer.c nv_load). */
+#define NV_ITEM_HK_BOOST    73
+
+/* Bound remotes like the wall switch (DIMMER_REMOTE_HOLD: Level Control 0xff13, 1 byte per dimmer
+ * slot, the bits of zigbee/dimmer_remote_hold.h: the remote hold, the remote double tap): 74..77.
+ * A build without it never writes them, so a unit that comes to a build with it (also through the
+ * 1 MB map's transition, which copies the NV as it is) has none: both off. */
+#define NV_ITEM_DIMMER_REMOTE_LOCAL(dimmer_idx)    (74 + (dimmer_idx))
+
 #endif /* DEVICE_CONFIG_NVM_ITEMS_H_ */

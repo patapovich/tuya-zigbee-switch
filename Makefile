@@ -38,6 +38,7 @@ help:
 	@echo "Tools:"
 	@echo "  make tools/help                    - Show all available tools commands"
 	@echo "  make tools/clean_z2m_index         - Clear all Zigbee2MQTT OTA index files"
+	@echo "  make tools/merge_pinned_ota_index  - Add the pinned OTA entries to the index files"
 	@echo "  make tools/update_converters       - Generate Z2M converter files"
 	@echo "  make tools/update_zha_quirk        - Generate ZHA quirks file"
 	@echo "  make tools/update_homed_extension  - Generate HOMEd extensions file"
@@ -84,8 +85,9 @@ board/%:
 PYTHON ?= $(shell command -v python >/dev/null 2>&1 && echo python || echo python3)
 
 # Run pytest tests (requires stub to be built)
+# PYTEST_ARGS: e.g. -n 4 --dist loadfile (pytest-xdist; see tests/conftest.py)
 tests: stub/build stub/build_end_device
-	$(PYTHON) -m pytest tests/ -v
+	$(PYTHON) -m pytest tests/ -v $(PYTEST_ARGS)
 
 # Format all C/H files using uncrustify
 format:

@@ -10,6 +10,7 @@
 
 #include <stddef.h>
 
+#include "hal/tasks.h"
 #include "hal/timer.h"
 #include "hal/zigbee.h"
 #include "telink_zigbee_hal.h"
@@ -105,9 +106,12 @@ typedef char ss_byte_62_is_the_bits[(offsetof(ss_info_base_t, activeKeySeqNum) =
  * network the record is saved too, whole and as RAM holds it, as every commissioning save does
  * (the keys, their numbers and the counters stay as they are): the start-up after takes it from
  * NV. Called after bdb_init(), whose ss_zdoInit() has restored the record (a factory-new start-up
- * sets the flag itself), and after every join or rejoin, whose commissioning save (if any) has
- * already written the cleared flag. The end-device library restores the record the same way and
- * secures its own NWK commands (leave, rejoin, end device timeout) by the same flag.
+ * sets the flag itself); on routers right before the first link status of each start (the wrap
+ * below); and at every join's or rejoin's commissioning SUCCESS, whose save (if any) has already
+ * written the record: there it finds the flag set after the wrap and keeps the state the earlier
+ * check told. The end-device library restores the record the same way and secures its own NWK
+ * commands (leave, rejoin, end device timeout) by the same flag; it has no link status, and only
+ * the SUCCESS check after a join.
  * A record without the flag came from a factory record taken over raw (the first W4c test
  * builds; the debug builds' hook clears the flag alone), which left two more fields of byte 62
  * wrong, put right with it:
@@ -141,6 +145,31 @@ static void nwk_sec_check(uint8_t repaired) {
         zdo_ssInfoSaveToFlash();
     }
 }
+
+/* The check once more right before the router's first link status after each start, which the
+ * check at the commissioning SUCCESS (below) comes too late for. Once the router has started (a
+ * start-up on a network; a join once the network key has come; a secure or trust centre
+ * rejoin), the library's zdo_startup_complete (zdo_nwk_manager.o) sends the device announce (a
+ * factory-new unit, or when a flag in the start's buffer is set; APS, secured by the level
+ * alone), clears the factory-new flag, then calls tl_zbNwkLinkStatusStart(), which sends a link
+ * status at once (tl_zbNwkSendLinkStatus reads the flag then) and arms the 15 s period; only
+ * after it does bdb_zdoStartDevCnf() run, and a join's SUCCESS waits for the trust centre link
+ * key exchange after that: on the bench a join after the flag was lost (the debug builds' 0xA3)
+ * sent its first link status unsecured, the next one 15 s later secured. ld --wrap
+ * (src/telink/Makefile) reaches the library's only call from another object, that one; the
+ * period's (tl_zbNwkLinkStatusTimerEvtCb, inside nwk.o) is left as it is, so a flag lost while
+ * on the network stays lost until the next start, as the debug builds' 0xA1/0xA2 show it. The
+ * check after bdb_init() has run before a start-up's, which finds the flag set: a repair here is
+ * one of a join or rejoin. The device is no longer factory new here: a repair is saved. */
+#ifdef ZB_ROUTER_ROLE
+void __real_tl_zbNwkLinkStatusStart(void);
+
+void __wrap_tl_zbNwkLinkStatusStart(void) {
+    nwk_sec_check(NWK_SEC_REPAIRED_AT_JOIN);
+    __real_tl_zbNwkLinkStatusStart();
+}
+
+#endif
 
 #ifdef MCU_FLASHER_DUMP
 void hal_zigbee_nwk_sec_clear(uint8_t in_nv) {
@@ -410,6 +439,36 @@ static void nwk_frame_counter_apply_floor(void) {
     }
 }
 
+/* The stack's periodic save of the counter, in place of its own (ld --wrap, src/telink/Makefile;
+ * the library calls it at the end of each main loop pass, tl_zbTaskProcedure). Every start-up
+ * on a network goes on 1024 above the last save (bdb_outgoingFrameCountUpdate), and the load
+ * takes a last save more than 1024 above the one before it for a bad write, that one + 1024
+ * (drv_nv.c:1006-1013): so the counters sent must stay within 1024 of the last save, or a
+ * restart on the network (a power cut, an OTA's end, a config write) and a leave (the
+ * factory-new start-up takes its save for a bad write) start again below counters already
+ * sent, which the neighbours drop as replays. The library's own saves only when the
+ * counter is exactly on a multiple of 1024 at the end of a pass, but a pass can secure more
+ * than one frame (an APS data request and a forward from tl_zbNwkTaskProc, timers' frames), and
+ * a pass that goes over the multiple skips the save for a whole block. This one saves once the
+ * counter is 1024 - 16 above its last save (frames of the same pass and of the next one before
+ * a leave or a restart runs stay within 1024), on a network with BDB idle as the library's,
+ * twice, so the load never takes it for a bad write. Its first pass on a network after a
+ * start-up saves (s_nwk_frame_counter_saved 0): one more pair of entries a start-up. */
+#define NWK_FRAME_COUNTER_SAVE_AT    (1024u - 16u)
+
+static u32 s_nwk_frame_counter_saved;
+
+void __wrap_zdo_ssInfoUpdate(void) {
+    u32 counter = ss_ib.outgoingFrameCounter;
+
+    if (counter - s_nwk_frame_counter_saved >= NWK_FRAME_COUNTER_SAVE_AT &&
+        g_bdbAttrs.nodeIsOnANetwork && BDB_STATE_GET() == BDB_STATE_IDLE) {
+        s_nwk_frame_counter_saved = counter;
+        nv_nwkFrameCountSaveToFlash(counter);
+        nv_nwkFrameCountSaveToFlash(counter);
+    }
+}
+
 #ifdef ZB_ROUTER_ROLE
 
 /* A module converted from the factory Zigbee firmware keeps its network (W4c). The conversion
@@ -547,13 +606,34 @@ static uint16_t stock_nv_raw(uint8_t which, uint8_t *buf, uint16_t max) {
     return nv_flashReadNew(1, k[i].module, k[i].item, k[i].size, buf) == NV_SUCC ? k[i].size : 0;
 }
 
-/* Debug builds: the own network NV emptied (nv_resetToFactoryNew keeps the frame counter and
- * NV_MODULE_APP; no leave), then a restart a moment later (the write's answer goes out first).
- * kind STOCK_NV_WIPE_RST_FLAG: the SDK's factory-reset flag is left set (as a factory OTA
- * download can leave it), which zb_init() would take for a factory reset cut short;
- * STOCK_NV_WIPE_FORCE: the next take ignores a network of its own since (its log record says
- * so: stock_nv_log_scan). */
-static void stock_nv_wipe(uint8_t kind) {
+/* Debug builds: 500 ms after the write (its answer goes out first), in one go: the NWK frame
+ * counter saved, the own network NV emptied (nv_resetToFactoryNew keeps the counter and
+ * NV_MODULE_APP; no leave) and the restart. kind STOCK_NV_WIPE_RST_FLAG: the SDK's factory-reset
+ * flag is left set (as a factory OTA download can leave it), which zb_init() would take for a
+ * factory reset cut short; STOCK_NV_WIPE_FORCE: the next take ignores a network of its own since
+ * (its log record says so: stock_nv_log_scan). A restart before the task (another write's
+ * scheduled reboot, a power cut) drops the wipe: stock_nv.h says how the bench sees it ran.
+ * The counter as the stack's own leave keeps it (zdo_selfLeaveProcessCb saves RAM's before its
+ * nv_resetToFactoryNew and sends nothing after): the restart comes up factory new, and that
+ * start-up takes the counter as last saved (ss_zdoInit), without the 1024 a start-up on a network
+ * adds (bdb_outgoingFrameCountUpdate), while the periodic save comes only every 1024 frames or
+ * so (__wrap_zdo_ssInfoUpdate). The wipe used to empty the NV at the write and restart 500 ms
+ * later, with no save: the start-up went back to the last periodic save (a bench unit: 268537857,
+ * with 268537925 already sent). Saved twice, as the floor: the load takes a last save more than
+ * 1024 above the one before it for a bad write and goes back to that one + 1024
+ * (drv_nv.c:1006-1013), and two equal entries as they are, so the wipe does not rest on the
+ * periodic save's margin (the library's own, in the images before, skipped a block's save when
+ * a main loop pass went over its multiple of 1024: then one save went back). A save at the
+ * write would not do: the network stays up in RAM until the restart (the write's answer,
+ * reports, link status), so the saves, the wipe and the restart run in this one task, with no
+ * main loop pass (no frame) in between. A power cut before it leaves the NV as it was (a
+ * start-up on the network: 1024 on); one in its erases leaves the SDK's flag set, which
+ * zb_init() finishes, the counter saved already. */
+static void stock_nv_wipe_restart(void *arg) {
+    uint8_t kind = *(const uint8_t *)arg;
+
+    nv_nwkFrameCountSaveToFlash(ss_ib.outgoingFrameCounter);
+    nv_nwkFrameCountSaveToFlash(ss_ib.outgoingFrameCounter);
     nv_resetToFactoryNew();
     if (kind & STOCK_NV_WIPE_RST_FLAG) {
         uint8_t set = 0x00;
@@ -561,7 +641,19 @@ static void stock_nv_wipe(uint8_t kind) {
         flash_write_page(CFG_FACTORY_RST_CNT, 1, &set);
     }
     stock_nv_log(STOCK_NV_LOG_LEAVE, (uint8_t)(STOCK_NV_LOG_WIPE + kind), 0);
-    schedule_reboot(500);
+    reboot_handler(NULL);   /* now, not scheduled */
+}
+
+static void stock_nv_wipe(uint8_t kind) {
+    static struct {
+        hal_task_t task;
+        uint8_t    kind;
+    } w;
+
+    w.kind         = kind;   /* a second write before it runs: that one's */
+    w.task.handler = stock_nv_wipe_restart;
+    w.task.arg     = &w.kind;
+    hal_tasks_schedule(&w.task, 500);
 }
 
 #endif
@@ -759,6 +851,13 @@ static void stack_exception(void) {
     hal_system_reset();
 }
 
+#if defined(NVMIG_FROM_512K) && defined(MCU_FLASHER_DUMP)
+/* Debug transition builds (hal/nv_map.c nvmap_rearm): the outgoing NWK frame counter now. */
+uint32_t telink_nwk_frame_counter(void) {
+    return ss_ib.outgoingFrameCounter;
+}
+
+#endif
 void telink_zigbee_hal_network_init(void) {
     g_restart_exception = analog_read(RESTART_EXCEPTION_ANA_REG);
     sys_exceptHandlerRegister(stack_exception);

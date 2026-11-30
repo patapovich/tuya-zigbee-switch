@@ -45,3 +45,46 @@ then, on the `dimmer_only` builds, one endpoint per wall switch:
 
 For example, to have a 2-gang dimmer's first wall switch also switch a group of bulbs, bind endpoint 3
 (On/Off, Level Control) to that group.
+
+A remote or another switch bound to a light (Level Control) dims it with Move and Stop, the way the
+remote sends; a Move with On/Off down turns the light off at the bottom, as ZCL says. A switch with
+one button for both ways only alternates up and down from hold to hold (this firmware's own switches
+do, starting up). For such a switch the ZDMS16-2 (its normal builds on the 1 MB map) can take the
+hold like its wall switch's: `remote_hold_like_wall_switch` of the light (bit 0 of Level Control
+0xff13). The light then picks the way of each hold: a hold with on/off from off comes on at the
+minimum and goes up; at or near the minimum up, at or near the maximum down; the other way when the
+hold starts within 2 s of the last one's end; else towards the far end. Down it stops at the minimum
+and stays on. The release and the speed stay the remote's. Leave it off (the default) for a remote
+with separate up and down buttons.
+
+Bind such a switch to the light one way only. If it reaches the light twice (bound to the light
+and to a group of it), each hold's Move comes twice: a second Move within 0.5 s of the hold's
+start counts as the same hold, a later one as the next hold (its Stop lost), which goes the other
+way. Zigbee2MQTT shows the setting with the Open Dimmer settings: with Open Dimmer 2.2 or later
+on the MCU, or with the device option `open_dimmer_settings: show`. A module build without it (on
+the 512 KB map, or the transition) refuses it.
+
+A switch that sends one Toggle per tap can also take the light to full with a double tap, as the
+wall switch's double tap does: `remote_double_tap` of the light (bit 1 of the same attribute;
+Zigbee2MQTT reads the attribute before it writes one of the two settings and keeps the other
+one). This firmware's switches do that in the momentary mode with `action_mode` toggle_simple (the
+default): at the release with the default `binded_mode` short_press, at the press with
+press_start. With on_off, off_on or a smart toggle of a relay they send On or Off, which the
+setting leaves alone. The same builds have it, and it is off by default: every Toggle acts at
+once. With it on:
+
+- a Toggle that would switch the light off waits 0.5 s. A second Toggle in that time takes the
+  light to full (in 0.4 s) and the off never happens; without one the off comes at the end;
+- a Toggle that switches the light on acts at once; a second one within 0.5 s takes it to full
+  instead of off;
+- after a double tap the next Toggle starts again: a third tap is a first one.
+
+Every Toggle that switches the light off then comes 0.5 s later, also a toggle from Home
+Assistant or Zigbee2MQTT. On, Off and the level commands act at once as before. One of them
+within the 0.5 s, any off of the light (also the wall switch's or a countdown's) or, with Open
+Dimmer, a gesture of the wall switch in the normal `switch_mode` drops a waiting off. A Stop does
+not, and with the factory MCU a wall switch hold does not either (only its off does). An On or a
+level command also ends the window that a Toggle's on opened, so the next Toggle is a first one.
+A hub that sets the light right after it comes on (such as Adaptive Lighting's adapt on turn-on)
+can thus turn a double tap from off into an on, and an off 0.5 s after the second tap. 0.5 s is
+Open Dimmer's own tap gap (0.4 s) with room for the radio and the switch.

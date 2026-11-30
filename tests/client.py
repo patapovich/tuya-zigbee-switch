@@ -23,6 +23,21 @@ class Event:
     payload: dict[str, str]
 
 
+# Every started stub, so a test that leaves one running cannot leak it (tests/conftest.py,
+# stop_leftover_stubs): a stub left behind keeps running and loads the machine for the rest of the
+# run (hundreds of them seen in one full run).
+STARTED: list["StubProc"] = []
+
+
+def stop_started_since(before: set[int]) -> None:
+    """Stop every stub started after `before` (the ids alive then) that still runs."""
+    for p in list(STARTED):
+        if id(p) not in before:
+            p.stop()
+            if p in STARTED:
+                STARTED.remove(p)
+
+
 class StubProc:
     def __init__(
         self,
@@ -73,6 +88,7 @@ class StubProc:
             target=self._stderr_forward, daemon=True
         )
         self._stderr_forward_thread.start()
+        STARTED.append(self)
         # enter machine mode; ignore output but ensure we’re synced
         self.exec("machine on", timeout=2.0)
         return self
@@ -90,6 +106,8 @@ class StubProc:
             self.proc.kill()
             self.proc.wait()
         self.proc = None
+        if self in STARTED:
+            STARTED.remove(self)
 
     def is_running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None

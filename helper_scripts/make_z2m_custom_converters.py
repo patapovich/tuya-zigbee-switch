@@ -5,6 +5,8 @@ from pathlib import Path
 import yaml
 from jinja2 import Environment, FileSystemLoader, Undefined, select_autoescape
 
+from db_twins import is_built
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -154,8 +156,9 @@ if __name__ == "__main__":
     errors = []
 
     for board, device in db.items():
-        # Skip if build == no. Defaults to yes
-        if not device.get("build", True):
+        # Skip if build == no (defaults to yes), unless a built board with the same config_str
+        # makes its image (db_twins.py)
+        if not is_built(db, device):
             continue
 
         errors += [f"{board}: {error}" for error in dp_attribute_errors(device)]
@@ -277,6 +280,10 @@ if __name__ == "__main__":
                 # A dimmer-only build: the wall switches' own endpoints and their binding
                 # settings (DIMMER_BINDINGS).
                 "dimmer_only": bool(device.get("dimmer_only")),
+                # The SDK's flash map (512K or 1M): on the 1 MB map the ZDMS16-2's builds after
+                # the transition have the trust centre link key check, the remote hold like the
+                # wall switch and the remote double tap (src/telink/Makefile ROOM_512K).
+                "flash_map": device.get("flash_map") or "512K",
             }
         )
 
@@ -289,7 +296,7 @@ if __name__ == "__main__":
     # (the -from_tuya image) is offered with this one file.
     stock_ota = {}
     for device in db.values():
-        if not device.get("build", True):
+        if not is_built(db, device):
             continue
         if not (device.get("secondary_mcu_image") or device.get("hk_dimmer")):
             continue

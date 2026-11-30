@@ -358,3 +358,39 @@ def test_rewrite_matches_by_name_and_sha512():
                        {"fileName": "a.zigbee", "sha512": "2", "url": "y"}], indent=2)
     out = json.loads(ora.rewrite(text, {("a.zigbee", "2"): "z"}))
     assert [e["url"] for e in out] == ["x", "z"]
+
+
+# ---- the 1 MB flash map's transition files (board.mk TRANSITION=1) ---------------------------
+
+@pytest.mark.parametrize("suffix, kind, text", [
+    ("", None, "update from an earlier build"),
+    ("-forced", "forced", "OTA version 0xFFFFFFFF"),
+    ("-from_tuya", "from_tuya", "conversion from the Tuya stock firmware"),
+    ("-to1m", "to1m", "update from the 512 KB flash map builds to the 1 MB map"),
+    ("-to1m-forced", "to1m-forced", "to the 1 MB map, with OTA version 0xFFFFFFFF"),
+    ("-to1m-47121", "to1m-47121", "builds of image type 47121 to the 1 MB map"),
+    ("-to1m-47121-forced", "to1m-47121-forced", "type 47121 to the 1 MB map, with OTA version"),
+    ("-to1m-from_tuya", "to1m-from_tuya", "conversion from the Tuya stock firmware to the transition"),
+])
+def test_every_file_kind_has_its_name_and_text(suffix, kind, text):
+    m = ora.FILE.match(f"tlc_switch-{BUILD}{suffix}.zigbee")
+    assert m and (m["build"], m["kind"]) == (BUILD, kind)
+    assert text in ora.kind_text(kind)
+
+
+@pytest.mark.parametrize("name", [f"tlc_switch-{BUILD}+-to1m.zigbee", f"tlc_switch-{BUILD}-to1m-x.zigbee",
+                                  f"tlc_switch-{BUILD}-forced-to1m.zigbee",
+                                  f"tlc_switch-{BUILD}-debug.zigbee", f"tlc_switch-{BUILD}-debug-to1m.zigbee",
+                                  f"tlc_switch-{BUILD}-debug-to1m-47121-forced.zigbee",
+                                  f"tlc_switch-{BUILD}-debug-from_tuya.zigbee"])
+def test_names_that_are_no_build_of_ours(name):
+    """A dirty tree's build id (+) is no release: only commits are published; nor a debug build
+    (board.mk names its files -debug)."""
+    assert ora.FILE.match(name) is None
+
+
+def test_a_release_of_normal_files_is_no_transition():
+    assert not ora.is_transition(NAMES + [FORCED])
+    assert not ora.is_transition(NAMES + [f"tlc_switch-{BUILD}-to1m.zigbee"])
+    assert ora.is_transition([f"tlc_switch-{BUILD}-to1m.zigbee", f"tlc_switch-{BUILD}-to1m-from_tuya.zigbee"])
+    assert not ora.is_transition([])

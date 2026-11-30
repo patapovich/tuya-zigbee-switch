@@ -3,6 +3,8 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from pathlib import Path
 import yaml
 
+from db_twins import is_built
+
 
 env = Environment(
     loader=FileSystemLoader("helper_scripts/templates"),
@@ -29,8 +31,9 @@ if __name__ == "__main__":
 
     for device in db.values():
         
-        # Skip if build == no. Defaults to yes
-        if not device.get("build", True):
+        # Skip if build == no (defaults to yes), unless a built board with the same config_str
+        # makes its image (db_twins.py)
+        if not is_built(db, device):
             continue
         
         fields = device["config_str"].split(";")

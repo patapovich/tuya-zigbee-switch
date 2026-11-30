@@ -7,8 +7,8 @@
 +/* Backported (patch_sdk/zigbee/zdo/zdp.c.patch, sdk.mk SDK_PATCHED): a router answers
 + * Mgmt_Rtg_req from its routing table, as SDK 4.0.x's library does (3.7.2.0 answered
 + * NOT_SUPPORTED, so Zigbee2MQTT's network map had no routes). Not with NO_MGMT_RTG_RSP
-+ * (src/telink/Makefile sets it for the ZDMS16-2, SECONDARY_MCU_IMAGE: no room left in its
-+ * image): that build answers NOT_SUPPORTED, as 3.7.2.0 does. */
++ * (src/telink/Makefile sets it for a ROOM_512K build, the ZDMS16-2's transition: no room in
++ * its image): that build answers NOT_SUPPORTED, as 3.7.2.0 does. */
 +#if defined(ZB_ROUTER_ROLE) && !defined(NO_MGMT_RTG_RSP)
 +#define ZDP_MGMT_RTG_RSP
 +static void zdo_mgmtRtgIndicate(void *buf);

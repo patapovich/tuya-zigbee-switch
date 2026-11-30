@@ -27,11 +27,26 @@ void stub_zigbee_set_network_status(hal_zigbee_network_status_t status);
 /* A factory reset of a unit on no network (src/stub/hal/zigbee.c): hal_factory_reset's. */
 void stub_zigbee_reset_factory_new(void);
 
+/* The image type the config's i<n> token set (hal_zigbee_set_image_type), 0: none (the build's
+ * own; src/stub/hal/ota.c). */
+uint16_t stub_ota_image_type(void);
+
 /* The stack's security record, byte 62 (zigbee/nwk_sec.h; src/stub/hal/zigbee.c): in RAM, in NV
  * (-1: none), and set in either or both, e.g. to the fault of a record taken over as it was. */
 uint8_t stub_zigbee_ssib_ram(void);
 int     stub_zigbee_ssib_nv(void);
 void    stub_zigbee_ssib_set(uint8_t value, bool in_ram, bool in_nv);
+
+/* The router's link status (src/stub/hal/zigbee.c): one sent as the stack's 15 s timer sends it,
+ * and the count since the stub's start of all or of the unsecured ones. */
+void     stub_zigbee_link_status(void);
+unsigned stub_zigbee_link_statuses(bool unsecured);
+
+/* The downlink hint's platform (zigbee/downlink_hint.h; src/stub/hal/zigbee.c): an end device
+ * child added to or removed from the neighbour table (-1: the table is full), and the next
+ * `count` NWK status sends without a buffer. */
+int  stub_downlink_hint_child(uint16_t addr, bool is_child);
+void stub_downlink_hint_no_buffer(uint32_t count);
 
 /* A binding of the endpoint's cluster to a group (hal_zigbee_bound_group). */
 void stub_zigbee_add_group_binding(uint8_t endpoint, uint16_t cluster_id, uint16_t group);

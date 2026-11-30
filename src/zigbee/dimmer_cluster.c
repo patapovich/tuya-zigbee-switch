@@ -11,6 +11,9 @@
 #include "zigbee/tuya_mcu_ota.h"
 #include "zigbee/tuya_secondary_mcu.h"
 #include "zigbee/hk_dimmer.h"
+#ifdef DIMMER_REMOTE_HOLD
+#include "zigbee/dimmer_remote_hold.h"
+#endif
 #ifdef DIMMER_SCENES
 #include "zigbee/scene_cluster.h"
 /* SceneValid goes 0 when the light changes other than by a recall. */
@@ -178,6 +181,16 @@ static void dimmer_set_current_level(zigbee_dimmer_cluster *cluster, uint8_t lev
     dimmer_notify_level(cluster);
 }
 
+#ifdef DIMMER_REMOTE_HOLD
+/* The end of a window of the remote double tap (see below); with none open, nothing. */
+static void dimmer_remote_tap_end(zigbee_dimmer_cluster *cluster) {
+    if (cluster->remote_tap == DIMMER_REMOTE_TAP_OFF)
+        hal_tasks_unschedule(&cluster->remote_tap_task);
+    cluster->remote_tap = DIMMER_REMOTE_TAP_NONE;
+}
+
+#endif
+
 static void dimmer_set_on(zigbee_dimmer_cluster *cluster, uint8_t on) {
     on = on ? 1 : 0;
     if (cluster->on == on)
@@ -190,6 +203,15 @@ static void dimmer_set_on(zigbee_dimmer_cluster *cluster, uint8_t on) {
         cluster->fade_ms = 0;
         cluster->hold    = 0;       /* an off ends a wall switch hold */
         cluster->off_at  = 0;       /* set again below for the MCU's own off */
+#ifdef DIMMER_REMOTE_HOLD
+        /* no correction across an off (Open Dimmer's too); and any off (ours, the wall
+         * switch's, the countdown's, a Move's at the bottom) ends a window of the remote double
+         * tap: no off waits any more, and the next Toggle is a first one */
+        cluster->remote_hold_last   = DIMMER_REMOTE_HOLD_NONE;
+        cluster->remote_hold_open   = 0;
+        cluster->remote_hold_end_at = 0;
+        dimmer_remote_tap_end(cluster);
+#endif
     }
     dimmer_notify_onoff(cluster);
     /* Open Dimmer: any off (ours, the wall switch, the countdown's own end) ends it. */
@@ -256,7 +278,8 @@ static uint8_t dimmer_holding(zigbee_dimmer_cluster *cluster, uint8_t report) {
  * dump tells them (as Open Dimmer's): the lamp compensation (172 / 173) and the switch options
  * (180: the long press from off, the double tap). Not the custom curve of lightingBallastCfg (its
  * own are Basic attributes, hk_dimmer.c) nor the reset presses of DP 181 (it counts the presses
- * itself). */
+ * itself). Of its own, next to the start boost: its level and its fade down (DPs 182..185,
+ * lightingBallastCfg 0xff13 / 0xff14; no Open Dimmer has them yet). */
 #define HK_OD_BUILD    OPEN_DIMMER_FEATURES_BUILD
 #else
 #define dimmer_hk(cluster)                 0
@@ -312,9 +335,27 @@ static void dimmer_write_onoff(zigbee_dimmer_cluster *cluster, uint8_t on) {
                                 &value, sizeof(value));
 }
 
+#ifdef DIMMER_REMOTE_HOLD
+
+/* The end of a remote's hold like the wall switch's (Level Control 0xff13): a hold soon after it
+ * goes the other way (zigbee/dimmer_remote_hold.h). */
+static void dimmer_remote_hold_ended(zigbee_dimmer_cluster *cluster) {
+    uint32_t now = hal_millis();
+
+    cluster->remote_hold_end_at = now ? now : 1u;
+}
+
+#endif
+
 static void dimmer_stop_move(zigbee_dimmer_cluster *cluster) {
     cluster->move_active = 0;
     hal_tasks_unschedule(&cluster->ramp_task);
+#ifdef DIMMER_REMOTE_HOLD
+    if (cluster->remote_hold_open) {
+        cluster->remote_hold_open = 0; /* its Stop (the remote let go), or another command */
+        dimmer_remote_hold_ended(cluster);
+    }
+#endif
 }
 
 static uint8_t dimmer_own_mcu(const zigbee_dimmer_cluster *cluster);
@@ -716,6 +757,18 @@ static void dimmer_load_on_level(zigbee_dimmer_cluster *cluster) {
         value = 0;
     cluster->level_options       = value;
     cluster->level_options_saved = value;
+#ifdef DIMMER_REMOTE_HOLD
+    /* Bound remotes like the wall switch: its bits; none stored (a build before it, or the
+     * transition's copy of a 512 KB-map unit's NV) is both off, the default, and so is a value
+     * with any other bit (no value of this build's). */
+    if (!dimmer_nv_read(cluster, NV_ITEM_DIMMER_REMOTE_LOCAL(cluster->dimmer_idx), &value))
+        value = 0;
+    cluster->remote_local_saved = value;
+    cluster->remote_local       = (value & ~DIMMER_REMOTE_BITS) ? 0 : value;
+    cluster->remote_hold_last   = DIMMER_REMOTE_HOLD_NONE;
+    cluster->remote_hold_open   = 0;
+    cluster->remote_hold_end_at = 0;
+#endif
 }
 
 static void dimmer_store_on_level(zigbee_dimmer_cluster *cluster) {
@@ -833,6 +886,29 @@ static void dimmer_change_level(zigbee_dimmer_cluster *cluster, uint8_t level,
 /* The step period as a ZCL transition time (1/10 s, little endian). */
 static const uint8_t dimmer_ramp_time[2] = { DIMMER_RAMP_PERIOD_MS / 100, 0 };
 
+#ifdef DIMMER_REMOTE_HOLD
+
+/* The way of a Move with a remote's hold like the wall switch's (Level Control 0xff13), 1 up:
+ * from where the light is (during a timed move CurrentLevel becomes that level now, as the
+ * ramp's first step would make it). A Move soon after the start of a hold whose Stop has not
+ * come is a copy of its Move and keeps its way; a later one (the Stop lost) goes the other way
+ * (DIMMER_REMOTE_HOLD_SAME_MS). */
+static uint8_t dimmer_remote_hold_way(zigbee_dimmer_cluster *cluster) {
+    uint32_t now   = hal_millis();
+    uint32_t since = cluster->remote_hold_end_at ? now - cluster->remote_hold_end_at : 0;
+
+    if (cluster->remote_hold_open &&
+        now - cluster->remote_hold_start_at < DIMMER_REMOTE_HOLD_SAME_MS)
+        return cluster->remote_hold_last == DIMMER_REMOTE_HOLD_UP;
+
+    if (cluster->on)
+        dimmer_fade_settle(cluster);
+    return dimmer_remote_hold_up(cluster->on, cluster->current_level, cluster->remote_hold_last,
+                                 since);
+}
+
+#endif
+
 /* 0 is no ZCL rate, but a Move with it always ramped at the default here: it still does. */
 static uint8_t dimmer_move_rate(const zigbee_dimmer_cluster *cluster, uint8_t rate) {
     if (rate == 0xFF)
@@ -879,6 +955,11 @@ static void dimmer_cluster_ramp_step(void *arg) {
 
     if (at_limit) {
         cluster->move_active = 0;
+#ifdef DIMMER_REMOTE_HOLD
+        /* a remote's hold like the wall switch's ends here, or at its Stop if that comes */
+        if (cluster->remote_hold_open)
+            dimmer_remote_hold_ended(cluster);
+#endif
         /* ZCL: MoveWithOnOff down to the minimum switches the light off. */
         if (!cluster->move_direction && cluster->move_with_onoff)
             dimmer_turn_off(cluster);
@@ -887,6 +968,77 @@ static void dimmer_cluster_ramp_step(void *arg) {
     hal_tasks_unschedule(&cluster->ramp_task);
     hal_tasks_schedule(&cluster->ramp_task, DIMMER_RAMP_PERIOD_MS);
 }
+
+#ifdef DIMMER_REMOTE_HOLD
+
+/* ---- the remote double tap (Level Control 0xff13 DIMMER_REMOTE_TAP_BIT) ---------------------
+ *
+ * Two Toggles from the network within DIMMER_REMOTE_TAP_MS take the light to full, as the wall
+ * switch's double tap goes there for the lights bound to it (MoveToLevelWithOnOff 254,
+ * DIMMER_REMOTE_TAP_FADE). For a switch that sends a Toggle per tap (e.g. this firmware's in the
+ * momentary mode). A Toggle that would switch the light off waits for the window's end: a second
+ * Toggle in it goes to full and the off never happens, else the off comes at the end, as the
+ * Toggle would have done it. A Toggle that switches the light on acts at once; a second one in
+ * its window goes to full instead of off. After a double tap the next Toggle starts again.
+ * On, Off, the level commands (not Stop: it changes nothing a Toggle waits for), any off
+ * (dimmer_set_on(): the wall switch's, the countdown's, a Move's at the bottom) and, with Open
+ * Dimmer, any gesture of the wall switch in the normal mode end a window: a waiting off is
+ * dropped, the newer command (or the wall switch) has the say. A Move that runs when the Toggle
+ * comes goes on until the off (as the Toggle's off would stop it then). */
+
+static hal_zigbee_cmd_result_t dimmer_cluster_level_callback(zigbee_dimmer_cluster *cluster,
+                                                             uint8_t command_id,
+                                                             void *cmd_payload,
+                                                             uint16_t cmd_payload_len);
+
+/* The window of a waiting off is over: the off, as its Toggle would have done it. */
+static void dimmer_remote_tap_due(void *arg) {
+    zigbee_dimmer_cluster *cluster = (zigbee_dimmer_cluster *)arg;
+
+    if (cluster->remote_tap != DIMMER_REMOTE_TAP_OFF)
+        return;
+
+    cluster->remote_tap = DIMMER_REMOTE_TAP_NONE;
+    dimmer_send_time(cluster, DIMMER_TIME_NONE);
+    dimmer_turn_off(cluster);
+}
+
+/* A Toggle: 1 when it is taken here (a waiting off, or full), 0 when it acts as ever (the
+ * setting off, or an on, which opens a window). */
+static uint8_t dimmer_remote_tap_toggle(zigbee_dimmer_cluster *cluster) {
+    uint32_t now    = hal_millis();
+    uint8_t  second = cluster->remote_tap != DIMMER_REMOTE_TAP_NONE &&
+                      now - cluster->remote_tap_at < DIMMER_REMOTE_TAP_MS;
+
+    /* A waiting off that no double tap can take any more is carried out first: its end came
+     * before its task ran, or the setting was cleared in its window (this Toggle then acts as
+     * ever: two Toggles, two changes). */
+    if (cluster->remote_tap == DIMMER_REMOTE_TAP_OFF &&
+        (!second || !(cluster->remote_local & DIMMER_REMOTE_TAP_BIT))) {
+        hal_tasks_unschedule(&cluster->remote_tap_task);
+        dimmer_remote_tap_due(cluster);
+    }
+    dimmer_remote_tap_end(cluster);
+    if (!(cluster->remote_local & DIMMER_REMOTE_TAP_BIT))
+        return 0;
+
+    if (second) {
+        uint8_t full[3] = { ZCL_LEVEL_MAX, DIMMER_REMOTE_TAP_FADE, 0 };
+        dimmer_cluster_level_callback(cluster, ZCL_CMD_LEVEL_MOVE_TO_LEVEL_WITH_ON_OFF, full,
+                                      sizeof(full));
+        return 1;
+    }
+    cluster->remote_tap_at = now;
+    if (!cluster->on) {
+        cluster->remote_tap = DIMMER_REMOTE_TAP_ON;
+        return 0;
+    }
+    cluster->remote_tap = DIMMER_REMOTE_TAP_OFF;
+    hal_tasks_schedule(&cluster->remote_tap_task, DIMMER_REMOTE_TAP_MS);
+    return 1;
+}
+
+#endif
 
 /* ---- ZCL command handlers ------------------------------------------------ */
 
@@ -923,6 +1075,11 @@ static hal_zigbee_cmd_result_t dimmer_cluster_callback(zigbee_dimmer_cluster *cl
         return HAL_ZIGBEE_CMD_SKIPPED;
     }
 
+#ifdef DIMMER_REMOTE_HOLD
+    if (command_id != ZCL_CMD_ONOFF_TOGGLE)
+        dimmer_remote_tap_end(cluster); /* On, Off: a waiting off is dropped */
+#endif
+
     switch (command_id) {
     case ZCL_CMD_ON_WITH_TIMED_OFF: {
         /* An On; Open Dimmer also goes off by itself after the on time, written once it is
@@ -948,6 +1105,10 @@ static hal_zigbee_cmd_result_t dimmer_cluster_callback(zigbee_dimmer_cluster *cl
         dimmer_turn_off(cluster);
         break;
     case ZCL_CMD_ONOFF_TOGGLE:
+#ifdef DIMMER_REMOTE_HOLD
+        if (dimmer_remote_tap_toggle(cluster))
+            break;
+#endif
         if (cluster->on)
             dimmer_turn_off(cluster);
         else
@@ -976,6 +1137,9 @@ static hal_zigbee_cmd_result_t dimmer_cluster_level_callback(zigbee_dimmer_clust
             return HAL_ZIGBEE_MALFORMED_COMMAND;
 
         uint8_t with_onoff = command_id == ZCL_CMD_LEVEL_MOVE_TO_LEVEL_WITH_ON_OFF;
+#ifdef DIMMER_REMOTE_HOLD
+        dimmer_remote_tap_end(cluster); /* a level command: a waiting off is dropped */
+#endif
         dimmer_stop_move(cluster);
         if (with_onoff || cluster->on)
             dimmer_send_level_transition(cluster, cmd_payload_len >= 3 ? payload + 1 : NULL,
@@ -1009,6 +1173,19 @@ static hal_zigbee_cmd_result_t dimmer_cluster_level_callback(zigbee_dimmer_clust
         uint8_t with_onoff = command_id == ZCL_CMD_LEVEL_MOVE_WITH_ON_OFF;
         uint8_t up         = payload[0] == ZCL_LEVEL_MOVE_UP;
 
+#ifdef DIMMER_REMOTE_HOLD
+        dimmer_remote_tap_end(cluster); /* a level command: a waiting off is dropped */
+
+        /* A remote's hold like the wall switch's (0xff13): the dimmer picks the way, the
+         * sender's is not used (from off: on at the minimum and up, with OnOff). Not for a
+         * Move without OnOff while off (ExecuteIfOff): it moves the level the light comes on
+         * at, the sender's way, and is no hold. */
+        uint8_t remote_hold = (cluster->remote_local & DIMMER_REMOTE_HOLD_BIT) &&
+                              (cluster->on || with_onoff);
+
+        if (remote_hold)
+            up = dimmer_remote_hold_way(cluster);
+#endif
         /* Off without OnOff and with ExecuteIfOff: the level moves, the light stays off. */
         if (!cluster->on &&
             (with_onoff || !dimmer_execute_if_off(cluster, payload, cmd_payload_len, 2))) {
@@ -1025,6 +1202,17 @@ static hal_zigbee_cmd_result_t dimmer_cluster_level_callback(zigbee_dimmer_clust
         cluster->move_rate       = dimmer_move_rate(cluster, payload[1]);
         cluster->move_acc        = 0;
         cluster->move_active     = 1;
+#ifdef DIMMER_REMOTE_HOLD
+        if (remote_hold) {
+            /* down to the minimum and no further, the light stays on (not ZCL's off at the
+             * bottom of a Move with On/Off): as the wall switch's hold */
+            cluster->move_with_onoff      = 0;
+            cluster->remote_hold_last     = up ? DIMMER_REMOTE_HOLD_UP : DIMMER_REMOTE_HOLD_DOWN;
+            cluster->remote_hold_open     = 1;
+            cluster->remote_hold_start_at = hal_millis();
+            cluster->remote_hold_end_at   = 0;
+        }
+#endif
         hal_tasks_unschedule(&cluster->ramp_task);
         hal_tasks_schedule(&cluster->ramp_task, DIMMER_RAMP_PERIOD_MS);
         break;
@@ -1042,6 +1230,9 @@ static hal_zigbee_cmd_result_t dimmer_cluster_level_callback(zigbee_dimmer_clust
         dimmer_fade_settle(cluster); /* during a timed move: from where the light is */
         int base = cluster->current_level;
 
+#ifdef DIMMER_REMOTE_HOLD
+        dimmer_remote_tap_end(cluster); /* a level command: a waiting off is dropped */
+#endif
         dimmer_stop_move(cluster);
         if (!cluster->on && !with_onoff) {
             if (dimmer_execute_if_off(cluster, payload, cmd_payload_len, 4))
@@ -1180,6 +1371,23 @@ static void dimmer_on_od_value(zigbee_dimmer_cluster *cluster, uint8_t dpid, uin
         g_od_reset_presses = 1;
         if (cluster->dimmer_idx == 0 && number != g_multi_press_reset_count)
             dimmer_write_tuya_value(DIMMER_RESET_PRESSES_DP, g_multi_press_reset_count);
+        return;
+    }
+#endif
+
+#ifdef HK_DIMMER
+    /* The virtual MCU's start boost level and fade (its answer to a write: what it kept). */
+    if (dimmer_hk(cluster) && (dpid == HK_DP_BOOST_LEVEL_BASE + cluster->dimmer_idx ||
+                               dpid == HK_DP_BOOST_FADE_BASE + cluster->dimmer_idx)) {
+        uint8_t fade = dpid >= HK_DP_BOOST_FADE_BASE;
+
+        if (fade)
+            cluster->start_boost_fade = v;
+        else
+            cluster->start_boost_level = (uint8_t)v;   /* (1..100: the virtual MCU's) */
+        hal_zigbee_notify_attribute_changed(cluster->endpoint, ZCL_CLUSTER_LIGHTING_BALLAST_CONFIG,
+                                            fade ? ZCL_ATTR_BALLAST_START_BOOST_FADE
+                                                 : ZCL_ATTR_BALLAST_START_BOOST_LEVEL);
         return;
     }
 #endif
@@ -1352,6 +1560,11 @@ static const uint8_t dimmer_bind_default[3] = { DIMMER_BIND_AUTO, DIMMER_ACT_FUL
                                                 DIMMER_ACT_NONE };
 static const uint8_t dimmer_bind_max[3] = { DIMMER_BIND_REMOTE, DIMMER_ACT_SCENE_2,
                                             DIMMER_ACT_SCENE_2 };
+#ifdef DIMMER_REMOTE_HOLD
+/* The remote double tap's full is the double tap's here. */
+typedef char dimmer_remote_tap_fade_is_the_double_taps[
+        (DIMMER_REMOTE_TAP_FADE == DIMMER_BIND_FADE) ? 1 : -1];
+#endif
 
 static void dimmer_add_cluster(hal_zigbee_endpoint *endpoint, uint16_t cluster_id,
                                uint8_t attribute_count, hal_zigbee_attribute *attributes,
@@ -1797,6 +2010,12 @@ static void dimmer_cluster_on_dp_report(uint8_t dpid, uint8_t dp_type,
             uint8_t hold = value[0] == DIMMER_GESTURE_HOLD;
 
             cluster->hold = 0;
+#ifdef DIMMER_REMOTE_HOLD
+            /* the wall switch acts on the light (not in the detached mode, where its gestures
+             * may be the very Toggles of a binding to the light): a waiting off is dropped */
+            if (cluster->input_mode_mcu == DIMMER_INPUT_NORMAL)
+                dimmer_remote_tap_end(cluster);
+#endif
             if ((hold || value[0] == DIMMER_GESTURE_RELEASE) &&
                 cluster->input_mode_mcu == DIMMER_INPUT_NORMAL) {
                 if (hold) {
@@ -1937,6 +2156,23 @@ static hal_zigbee_cmd_result_t dimmer_cluster_identify_callback_trampoline(
 #define DIMMER_BALLAST_ATTRS    (2 + DIMMER_OD_ATTRS + DIMMER_OD228_ATTRS + DIMMER_CUSTOM_ATTRS)
 #define DIMMER_SWITCH_ATTRS     (1 + 2 * DIMMER_OD_ATTRS + 2 * DIMMER_OD228_ATTRS)
 
+/* A remote's hold like the wall switch's (Level Control 0xff13) after those: DIMMER_REMOTE_HOLD
+ * builds (the ZDMS16-2's normal builds); not on the virtual MCU's channels of the stub's
+ * every-feature build (the TS110E's build has none). */
+#ifdef DIMMER_REMOTE_HOLD
+#define DIMMER_REMOTE_HOLD_ATTRS(cluster)    (dimmer_hk(cluster) ? 0 : 1)
+#else
+#define DIMMER_REMOTE_HOLD_ATTRS(cluster)    0
+#endif
+
+/* The virtual MCU's channels: its start boost level and fade after those (lightingBallastCfg
+ * 0xff13 / 0xff14); with any other MCU of the stub's every-feature build none (no DP has them). */
+#ifdef HK_DIMMER
+#define DIMMER_HK_BALLAST_ATTRS(cluster)    (dimmer_hk(cluster) ? 2 : 0)
+#else
+#define DIMMER_HK_BALLAST_ATTRS(cluster)    0
+#endif
+
 static void dimmer_add_cluster(hal_zigbee_endpoint *endpoint, uint16_t cluster_id,
                                uint8_t attribute_count, hal_zigbee_attribute *attributes,
                                hal_zigbee_cmd_callback_t cmd_callback) {
@@ -1989,6 +2225,12 @@ void dimmer_cluster_add_to_endpoint(zigbee_dimmer_cluster *cluster,
     cluster->ramp_task.arg     = cluster;
     hal_tasks_init(&cluster->ramp_task);
     cluster->move_active = 0;
+#ifdef DIMMER_REMOTE_HOLD
+    cluster->remote_tap_task.handler = dimmer_remote_tap_due;
+    cluster->remote_tap_task.arg     = cluster;
+    hal_tasks_init(&cluster->remote_tap_task);
+    cluster->remote_tap = DIMMER_REMOTE_TAP_NONE;
+#endif
 
     cluster->holdoff_task.handler = dimmer_holdoff_done;
     cluster->holdoff_task.arg     = cluster;
@@ -2006,6 +2248,10 @@ void dimmer_cluster_add_to_endpoint(zigbee_dimmer_cluster *cluster,
     cluster->startup_expect  = 0xFFFF;
     cluster->identify_time   = 0;
     cluster->start_boost     = 0;
+#ifdef HK_DIMMER
+    cluster->start_boost_level = HK_BOOST_LEVEL_FULL;  /* as before, until its dump tells */
+    cluster->start_boost_fade  = 0;
+#endif
     cluster->lamp_comp       = DIMMER_LAMP_COMP_NONE;
     cluster->lamp_comp_mcu   = DIMMER_LAMP_COMP_NONE;
     cluster->input_mode      = 0;
@@ -2068,6 +2314,16 @@ void dimmer_cluster_add_to_endpoint(zigbee_dimmer_cluster *cluster,
                          ZCL_DATA_TYPE_OCTET_STR, ATTR_WRITABLE, cluster->custom_curve);
     cluster->ballast_attr_infos[4].size = 0xFFu;   /* the field's most (uint8_t); the buffer has 256 */
 #endif
+#ifdef HK_DIMMER
+    if (dimmer_hk(cluster)) {
+        SETUP_ATTR_FOR_TABLE(cluster->ballast_attr_infos, DIMMER_BALLAST_ATTRS,
+                             ZCL_ATTR_BALLAST_START_BOOST_LEVEL, ZCL_DATA_TYPE_UINT8, ATTR_WRITABLE,
+                             cluster->start_boost_level);
+        SETUP_ATTR_FOR_TABLE(cluster->ballast_attr_infos, DIMMER_BALLAST_ATTRS + 1,
+                             ZCL_ATTR_BALLAST_START_BOOST_FADE, ZCL_DATA_TYPE_UINT16, ATTR_WRITABLE,
+                             cluster->start_boost_fade);
+    }
+#endif
     SETUP_ATTR_FOR_TABLE(cluster->switch_type_attr_infos, 1,
                          ZCL_ATTR_ONOFF_CONFIGURATION_DIMMER_INPUT_MODE,
                          ZCL_DATA_TYPE_ENUM8, ATTR_WRITABLE, cluster->input_mode);
@@ -2083,12 +2339,20 @@ void dimmer_cluster_add_to_endpoint(zigbee_dimmer_cluster *cluster,
     SETUP_ATTR_FOR_TABLE(cluster->identify_attr_infos, 0, ZCL_ATTR_IDENTIFY_TIME,
                          ZCL_DATA_TYPE_UINT16, ATTR_WRITABLE, cluster->identify_time);
 #endif
+#ifdef DIMMER_REMOTE_HOLD
+    /* the module's own (any MCU), after the Open Dimmer setting of the cluster: one attribute for
+     * both bits (the debug normal build's attribute table is full) */
+    SETUP_ATTR_FOR_TABLE(level_attrs, DIMMER_LEVEL_ATTRS, ZCL_ATTR_LEVEL_REMOTE_LOCAL,
+                         ZCL_DATA_TYPE_BITMAP8, ATTR_WRITABLE, cluster->remote_local);
+#endif
 
     dimmer_add_cluster(endpoint, ZCL_CLUSTER_ON_OFF, DIMMER_ONOFF_ATTRS, cluster->attr_infos,
                        dimmer_cluster_callback_trampoline);
-    dimmer_add_cluster(endpoint, ZCL_CLUSTER_LEVEL_CONTROL, DIMMER_LEVEL_ATTRS, level_attrs,
+    dimmer_add_cluster(endpoint, ZCL_CLUSTER_LEVEL_CONTROL,
+                       DIMMER_LEVEL_ATTRS + DIMMER_REMOTE_HOLD_ATTRS(cluster), level_attrs,
                        dimmer_cluster_level_callback_trampoline);
-    dimmer_add_cluster(endpoint, ZCL_CLUSTER_LIGHTING_BALLAST_CONFIG, DIMMER_BALLAST_ATTRS,
+    dimmer_add_cluster(endpoint, ZCL_CLUSTER_LIGHTING_BALLAST_CONFIG,
+                       DIMMER_BALLAST_ATTRS + DIMMER_HK_BALLAST_ATTRS(cluster),
                        cluster->ballast_attr_infos, NULL);
 #ifdef DIMMER_BINDINGS
     dimmer_bind_setup(cluster, DIMMER_SWITCH_ATTRS);
@@ -2191,6 +2455,14 @@ void dimmer_cluster_on_write_attr(zigbee_dimmer_cluster *cluster,
             hal_zigbee_notify_attribute_changed(cluster->endpoint, ZCL_CLUSTER_LEVEL_CONTROL,
                                                 ZCL_ATTR_LEVEL_BRIGHTNESS_FADE_TIME);
         }
+#ifdef DIMMER_REMOTE_HOLD
+        else if (attribute_id == ZCL_ATTR_LEVEL_REMOTE_LOCAL) {
+            /* both bits as written (a window or a hold going on goes on); no other bit */
+            cluster->remote_local &= DIMMER_REMOTE_BITS;
+            dimmer_nv_store(cluster, NV_ITEM_DIMMER_REMOTE_LOCAL(cluster->dimmer_idx),
+                            &cluster->remote_local, &cluster->remote_local_saved);
+        }
+#endif
 #ifdef DIMMER_OD_PATHS
         else if (attribute_id == ZCL_ATTR_LEVEL_START_UP_CURRENT_LEVEL) {
             /* 0xFF previous: 0, the last level; 0x00 minimum: the lowest value, which the MCU
@@ -2241,6 +2513,16 @@ void dimmer_cluster_on_write_attr(zigbee_dimmer_cluster *cluster,
             dimmer_write_tuya_value(dimmer_od_dp(cluster, DIMMER_OD_LAMP_COMP),
                                     ((uint32_t)cluster->lamp_comp * TUYA_BRIGHTNESS_MAX +
                                      ZCL_LEVEL_MAX / 2) / ZCL_LEVEL_MAX);
+        }
+#endif
+#ifdef HK_DIMMER
+        else if (attribute_id == ZCL_ATTR_BALLAST_START_BOOST_LEVEL && dimmer_hk(cluster)) {
+            /* as written: the virtual MCU refuses one out of its range, its answer tells */
+            dimmer_write_tuya_value((uint8_t)(HK_DP_BOOST_LEVEL_BASE + cluster->dimmer_idx),
+                                    cluster->start_boost_level);
+        } else if (attribute_id == ZCL_ATTR_BALLAST_START_BOOST_FADE && dimmer_hk(cluster)) {
+            dimmer_write_tuya_value((uint8_t)(HK_DP_BOOST_FADE_BASE + cluster->dimmer_idx),
+                                    cluster->start_boost_fade);
         }
 #endif
 #ifdef SECONDARY_MCU_IMAGE

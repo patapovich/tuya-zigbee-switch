@@ -25,8 +25,9 @@
  * Update Device is watched only while joining is open network-wide: the last Mgmt_Permit_Joining
  * the router got was the coordinator's broadcast with a time (tclk_check_permit_joining), and the
  * router's own permit of it still runs.
- * Router builds with TCLK_CHECK (src/telink/Makefile: not the ZDMS16-2, no room in its image;
- * telink/hal/zigbee_security.c); the stub has it for every board. */
+ * Router builds with TCLK_CHECK (src/telink/Makefile: the ZDMS16-2 in its normal build on the
+ * 1 MB map, not in its transition build, ROOM_512K; telink/hal/zigbee_security.c); the stub has
+ * it for every board. */
 #define TCLK_CHECK_WINDOW_MS    2000   /* the trust centre answers in about 0.1 s, and a joining
                                         * child waits a few seconds for its key */
 #define TCLK_CHECK_MISSES       3

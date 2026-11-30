@@ -24,7 +24,12 @@
  *    the moment at the floor are the constants (not in the profile);
  *  - no zero-cross tracker, curves or custom tables (hk_dimmer.c has those it needs);
  *  - hk_dimmer.c's profile_set puts in its own hold_q: hold_time over the channel's min..max
- *    (Open Dimmer's dimmer.c: over 0..1000); dim_profile_set here is Open Dimmer's.
+ *    (Open Dimmer's dimmer.c: over 0..1000); dim_profile_set here is Open Dimmer's;
+ *  - the start boost's level and its fade down after it (boost_value, boost_fade_ms: this
+ *    module's own, not in Open Dimmer yet); dim_profile_set leaves Open Dimmer's boost, at full
+ *    and straight to the target after it. A hold let go during a boost with a fade leaves current
+ *    to the boost (the fade goes on from where it is), its target the min; with none both go to
+ *    the min, as Open Dimmer's.
  */
 
 #define DIM_VALUE_MAX            1000
@@ -51,7 +56,13 @@ typedef struct {
     uint16_t soft_span; /* going dark: values above the floor that slow down (0 = none) */
     uint16_t hold_q;    /* hold, full rate */
     uint16_t hold_span; /* hold: values above the min that slow down (0 = none) */
-    uint16_t boost_ms;  /* start boost: at full this long when it comes on from dark (0: none) */
+    uint16_t boost_ms;  /* start boost: at its level this long, coming on from dark (0: none) */
+
+    /* The start boost's level (DIM_VALUE_MAX: full; never below where the light goes after it)
+     * and its fade: after boost_ms the light goes from there to where it goes in this many ms
+     * (0: at once). The boost's time is both (boost_left). */
+    uint16_t boost_value;
+    uint16_t boost_fade_ms;
 } dim_profile_t;
 
 /** Profile from the settings: times in ms for the whole range (0 = at once), spans in % of
@@ -77,7 +88,8 @@ typedef struct {
     uint16_t      timed_to;
     uint32_t      timed_left;
     uint32_t      timed_total;
-    uint16_t      boost_left;  /* ms of a start boost still to go (at full, then the target) */
+    uint16_t      boost_left;  /* ms of a start boost still to go (at its level, in its last
+                                * boost_fade_ms on the way down; then the target) */
     uint16_t      hold_wait;   /* ms a hold from dark still stays at the min (hk_dimmer.c also
                                 * sets it for a hold while the dimming MCU's own ramp runs: the
                                 * hold stays where it is until then) */
@@ -104,7 +116,8 @@ void     dim_fader_hold_start(dim_fader_t *f, int8_t dir, uint16_t lo, uint16_t 
  * slowly at first. */
 void     dim_fader_hold_start_from_dark(dim_fader_t *f, uint16_t lo, uint16_t hi);
 
-/** End of a hold: frozen where the light is (during a start boost: its min). Returns that. */
+/** End of a hold: frozen where the light is (during a start boost: its min, which the boost goes
+ * on to). Returns that. */
 uint16_t dim_fader_hold_stop(dim_fader_t *f);
 
 /** End of a hold that was only provisional (a tap from dark): normal fading, at the on rate,

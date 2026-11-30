@@ -2,7 +2,8 @@
 fader (open-dimmer tests/test_dim_core.c, keep in sync), ported to this copy: its times in ms
 (floor_hold, boost_left, hold_wait, timed_*), a tick always 10 ms (no half period: the 60 Hz cases
 are left out), no step field, the slow zones as the caller gives them; and its timed moves past
-Open Dimmer's 65535 ms (the module's network times go up to 600 s)."""
+Open Dimmer's 65535 ms (the module's network times go up to 600 s). This copy's own: the start
+boost's level and its fade down (boost_value, boost_fade_ms; not in Open Dimmer yet)."""
 import subprocess
 import tempfile
 from pathlib import Path
@@ -636,6 +637,186 @@ static void test_no_boost_from_lit_or_when_off_and_a_timed_on_after_it(void) {
     CHECK(n >= 89 && n <= 91);
 }
 
+/* ---- this copy's own (not in Open Dimmer yet): the start boost's level and its fade ---- */
+
+static void boosted_to(dim_fader_t *f, uint16_t ms, uint16_t value, uint16_t fade) {
+    boosted(f, ms);
+    f->prof.boost_value   = value;
+    f->prof.boost_fade_ms = fade;
+}
+
+static void test_the_profile_boosts_at_full_and_at_once_by_default(void) {
+    dim_profile_t p;
+    dim_profile_set(&p, DIM_FADE_ON_MS, DIM_FADE_OFF_MS, DIM_SOFT_END_PCT, DIM_HOLD_MS, DIM_HOLD_END_PCT);
+    CHECK(p.boost_value == DIM_VALUE_MAX && p.boost_fade_ms == 0);
+}
+
+static void test_boost_at_its_level_then_evenly_down_to_the_level_in_its_fade(void) {
+    dim_fader_t f;
+    boosted_to(&f, 100, 400, 200);
+    dim_fader_set(&f, 1, 300);
+    CHECK(f.boost_left == 300);                           /* the boost and its fade */
+    for (int i = 0; i < 10; i++) {
+        CHECK(dim_fader_tick(&f) == 400);
+    }
+    uint16_t prev = 400;
+    for (int i = 0; i < 19; i++) {
+        uint16_t v = dim_fader_tick(&f);
+        CHECK(v == prev - 5);                             /* 100 in 200 ms: 5 a tick */
+        prev = v;
+    }
+    CHECK(dim_fader_tick(&f) == 300 && f.boost_left == 0);
+    for (int i = 0; i < 10; i++) {
+        CHECK(dim_fader_tick(&f) == 300);
+    }
+    boosted_to(&f, 100, 400, 0);                          /* no fade: straight there */
+    dim_fader_set(&f, 1, 300);
+    for (int i = 0; i < 9; i++) {
+        CHECK(dim_fader_tick(&f) == 400);
+    }
+    CHECK(dim_fader_tick(&f) == 300 && f.boost_left == 0);
+}
+
+static void test_a_level_above_the_boosts_is_where_the_boost_is(void) {
+    dim_fader_t f;
+    boosted_to(&f, 200, 400, 300);
+    dim_fader_set(&f, 1, 700);
+    int n = 0;
+    while (f.boost_left && n < 100) {
+        CHECK(dim_fader_tick(&f) == 700);
+        n++;
+    }
+    CHECK(n == 50 && f.current == 700);
+}
+
+static void test_a_new_level_in_the_fade_goes_on_from_where_the_light_is(void) {
+    dim_fader_t f;
+    boosted_to(&f, 100, 600, 400);
+    dim_fader_set(&f, 1, 200);
+    for (int i = 0; i < 20; i++) {
+        dim_fader_tick(&f);
+    }
+    CHECK(f.current == 500);                              /* a quarter of the fade */
+    dim_fader_set(&f, 1, 350);
+    uint16_t prev = f.current;
+    int n = 0;
+    while (f.boost_left && n < 100) {
+        uint16_t v = dim_fader_tick(&f);
+        CHECK(v <= prev && v >= 350);                     /* no jump up */
+        prev = v;
+        n++;
+    }
+    CHECK(n == 30 && f.current == 350);                   /* in the time the fade had left */
+    boosted_to(&f, 100, 600, 400);
+    dim_fader_set(&f, 1, 200);
+    for (int i = 0; i < 20; i++) {
+        dim_fader_tick(&f);
+    }
+    dim_fader_set(&f, 1, 800);                            /* above the light: up from there */
+    prev = f.current;
+    n = 0;
+    while (f.boost_left && n < 100) {
+        uint16_t v = dim_fader_tick(&f);
+        CHECK(v >= prev && v <= 800);
+        prev = v;
+        n++;
+    }
+    CHECK(n == 30 && f.current == 800);
+}
+
+static void test_an_off_in_the_fade_goes_out_from_the_floor(void) {
+    dim_fader_t f;
+    boosted_to(&f, 100, 600, 400);
+    dim_fader_set(&f, 1, 300);
+    for (int i = 0; i < 20; i++) {
+        dim_fader_tick(&f);
+    }
+    dim_fader_set(&f, 0, 300);
+    CHECK(f.boost_left == 0 && f.current == 100);
+    int n = timed_ticks(&f, 0, 50);
+    CHECK(n >= 1 && n <= DIM_OFF_HOLD_MS / 10 + 1);
+}
+
+static void test_a_hold_from_dark_boosts_fades_to_the_min_and_a_release_in_the_fade_stays_there(void) {
+    dim_fader_t f;
+    boosted_to(&f, 100, 500, 200);
+    dim_fader_set(&f, 1, 400);
+    dim_fader_hold_start_from_dark(&f, 100, 1000);
+    for (int i = 0; i < 10; i++) {
+        CHECK(dim_fader_tick(&f) == 500);
+    }
+    uint16_t prev = 500;
+    for (int i = 0; i < 19; i++) {
+        uint16_t v = dim_fader_tick(&f);
+        CHECK(v == prev - 20);                            /* 400 in 200 ms */
+        prev = v;
+    }
+    CHECK(dim_fader_tick(&f) == 100 && f.boost_left == 0 && f.hold_dir == 1);
+    for (int i = 0; i < DIM_HOLD_DARK_WAIT_MS / 10; i++) {
+        CHECK(dim_fader_tick(&f) == 100);                 /* then its wait at the min */
+    }
+    CHECK(dim_fader_tick(&f) >= 100);
+    boosted_to(&f, 100, 500, 200);
+    dim_fader_set(&f, 1, 400);
+    dim_fader_hold_start_from_dark(&f, 100, 1000);
+    for (int i = 0; i < 15; i++) {
+        dim_fader_tick(&f);
+    }
+    uint16_t at = f.current;
+    CHECK(at < 500 && at > 100);
+    CHECK(dim_fader_hold_stop(&f) == 100 && f.target == 100);
+    CHECK(f.current == at);                               /* the fade goes on from there */
+    prev = at;
+    int n = 0;
+    while (f.boost_left && n < 100) {
+        uint16_t v = dim_fader_tick(&f);
+        CHECK(v < prev && v >= 100);
+        prev = v;
+        n++;
+    }
+    CHECK(n == 15 && f.current == 100);
+    CHECK(dim_fader_tick(&f) == 100);
+}
+
+static void test_a_release_in_a_boost_without_a_fade_is_at_the_min_at_once(void) {
+    /* As Open Dimmer's (whatever the level): a timed move after it starts at the min, not at the
+     * boost's level; the boost goes on at its level meanwhile, the move ends at its time. */
+    dim_fader_t f;
+    boosted_to(&f, 600, 500, 0);
+    dim_fader_set(&f, 1, 400);
+    dim_fader_hold_start_from_dark(&f, 100, 1000);
+    for (int i = 0; i < 20; i++) {
+        CHECK(dim_fader_tick(&f) == 500);
+    }
+    CHECK(dim_fader_hold_stop(&f) == 100 && f.current == 100 && f.target == 100);
+    dim_fader_set_timed(&f, 1, 300, 1000);
+    CHECK(f.timed_from == 100 && f.timed_to == 300);
+    int n = 0;
+    while ((f.timed_left || f.boost_left) && n < 1000) {
+        uint16_t v = dim_fader_tick(&f);
+        CHECK(!f.boost_left || v == 500);
+        n++;
+    }
+    CHECK(n == 100 && f.current == 300);
+}
+
+static void test_a_boost_with_a_fade_does_not_lengthen_a_timed_on(void) {
+    dim_fader_t f;
+    boosted_to(&f, 100, 500, 300);
+    dim_fader_set_timed(&f, 1, 600, 1000);
+    int n = 0;
+    uint16_t lo = 1000;
+    while ((f.timed_left || f.boost_left) && n < 1000) {
+        uint16_t v = dim_fader_tick(&f);
+        if (f.boost_left && n >= 10) {
+            lo = v < lo ? v : lo;
+        }
+        n++;
+    }
+    CHECK(n >= 99 && n <= 101 && f.current == 600);
+    CHECK(lo >= 130);                                    /* the fade meets the move, not the floor */
+}
+
 static void test_lamp_compensation(void) {
     const uint16_t lo = 2760;
     CHECK(dim_comp(2760, 2760, 320, lo) == 0);
@@ -686,6 +867,14 @@ int main(void) {
     test_a_hold_from_dark_let_go_during_the_boost_stays_at_the_min();
     test_a_boost_does_not_lengthen_a_timed_on();
     test_no_boost_from_lit_or_when_off_and_a_timed_on_after_it();
+    test_the_profile_boosts_at_full_and_at_once_by_default();
+    test_boost_at_its_level_then_evenly_down_to_the_level_in_its_fade();
+    test_a_level_above_the_boosts_is_where_the_boost_is();
+    test_a_new_level_in_the_fade_goes_on_from_where_the_light_is();
+    test_an_off_in_the_fade_goes_out_from_the_floor();
+    test_a_hold_from_dark_boosts_fades_to_the_min_and_a_release_in_the_fade_stays_there();
+    test_a_release_in_a_boost_without_a_fade_is_at_the_min_at_once();
+    test_a_boost_with_a_fade_does_not_lengthen_a_timed_on();
     test_lamp_compensation();
     printf("done %d\n", g_failed);
     return 0;

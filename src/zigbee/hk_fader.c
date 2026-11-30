@@ -23,6 +23,9 @@ void dim_profile_set(dim_profile_t *p, uint16_t fade_on_ms, uint16_t fade_off_ms
     p->hold_q    = rate_q(hold_ms < 100 ? 100 : hold_ms);
     p->hold_span = (uint16_t)((hold_end_pct > 100 ? 100 : hold_end_pct) * 10u);
     p->boost_ms  = 0;
+
+    p->boost_value   = DIM_VALUE_MAX;   /* (this module's own) */
+    p->boost_fade_ms = 0;
 }
 
 void dim_fader_init(dim_fader_t *f) {
@@ -64,9 +67,11 @@ void dim_fader_set(dim_fader_t *f, uint8_t on, uint16_t level) {
             }
             f->boost_left = 0;
         } else if (!f->boost_left && f->current == 0) {
-            /* Coming on from dark: a start boost first (an LED driver that needs a kick). A new
-             * level during it (the module sends on, then the level) keeps it going. */
-            f->boost_left = f->prof.boost_ms;
+            /* Coming on from dark: a start boost first (an LED driver that needs a kick), its
+             * fade down counted in. A new level during it (the module sends on, then the level)
+             * keeps it going. */
+            f->boost_left = f->prof.boost_ms ? (uint16_t)(f->prof.boost_ms + f->prof.boost_fade_ms)
+                                             : 0;
         }
     }
     f->target = t;
@@ -126,10 +131,15 @@ void dim_fader_hold_start_from_dark(dim_fader_t *f, uint16_t lo, uint16_t hi) {
 uint16_t dim_fader_hold_stop(dim_fader_t *f) {
     if (f->hold_dir) {               /* an off may have ended the hold already: */
         f->hold_dir = 0;             /* then it keeps fading to its target      */
-        if (f->boost_left) {
-            f->current = f->hold_lo; /* let go during the start boost (at full): still at its min */
+
+        /* Let go during the start boost: still at its min, where the boost goes on to. With no
+         * fade the light is there at once (Open Dimmer's: a timed move after it starts there);
+         * a fade goes on from where the light is, so current stays. */
+        if (f->boost_left && !f->prof.boost_fade_ms) {
+            f->current = f->hold_lo;
         }
-        f->target = f->current;
+        f->target = f->boost_left ? f->hold_lo : f->current;
+        return f->target;
     }
     return f->current;
 }
@@ -188,19 +198,47 @@ static uint16_t hold_tick(dim_fader_t *f) {
     return cur;
 }
 
+/* A timed move's even position for the time gone. d <= 1000 and the time < 2^22 ms: the product
+ * fits 32 bits. */
+static uint16_t timed_at(const dim_fader_t *f) {
+    uint16_t a = f->timed_from, b = f->timed_to;
+    uint16_t d = a > b ? (uint16_t)(a - b) : (uint16_t)(b - a);
+    uint16_t m = (uint16_t)((uint32_t)d * (f->timed_total - f->timed_left) / f->timed_total);
+
+    return b > a ? (uint16_t)(a + m) : (uint16_t)(a - m);
+}
+
+/* Where a running start boost has the light (was: its ms left before this tick): at its level,
+ * never below where the light goes after it (the hold's min, a timed move's position now, the
+ * target: a level above the boost's is kick enough); in its last boost_fade_ms from where the
+ * light is towards there, each tick its share of the way for the time left: evenly while that
+ * stays put, on from where the light is when it moves (a new level, a timed move), no jump.
+ * |d| <= 1000 and the times < 2^16: no overflow. */
+static uint16_t boost_at(const dim_fader_t *f, uint16_t was) {
+    uint16_t to   = f->hold_dir ? f->hold_lo : f->timed_left ? timed_at(f) : f->target;
+    uint16_t fade = f->prof.boost_fade_ms;
+
+    if (f->boost_left >= fade) {
+        return f->prof.boost_value > to ? f->prof.boost_value : to;
+    }
+    int32_t d = ((int32_t)f->current - to) * f->boost_left / (was < fade ? was : fade);
+
+    return (uint16_t)(to + d);
+}
+
 uint16_t dim_fader_tick(dim_fader_t *f) {
     if (f->boost_left) {
-        /* At full (also before a hold from dark: the kick an LED driver needs at the min); a
-         * timed move runs on meanwhile, so the transition time stays. Then straight to the
-         * target, where a timed move is now, or the hold's min; switched off during it: from the
-         * floor, the usual way out. */
-        uint8_t lit = f->target || f->hold_dir;         /* a hold from dark: target still 0 */
+        /* At its level (also before a hold from dark: the kick an LED driver needs at the min),
+         * then its fade down; a timed move runs on meanwhile, so the transition time stays.
+         * Then at the target, where a timed move is now, or the hold's min; switched off during
+         * it: from the floor, the usual way out. */
+        uint8_t  lit = f->target || f->hold_dir;        /* a hold from dark: target still 0 */
+        uint16_t was = f->boost_left;
 
-        f->boost_left = lit && f->boost_left > DIM_TICK_MS ? (uint16_t)(f->boost_left - DIM_TICK_MS)
-                                                           : 0;
+        f->boost_left = lit && was > DIM_TICK_MS ? (uint16_t)(was - DIM_TICK_MS) : 0;
         if (f->boost_left) {
             f->timed_left = f->timed_left > DIM_TICK_MS ? f->timed_left - DIM_TICK_MS : 0;
-            f->current    = DIM_VALUE_MAX;
+            f->current    = boost_at(f, was);
             return f->current;
         }
         f->current = f->hold_dir ? f->hold_lo : !f->target ? f->floor : f->target;
@@ -212,14 +250,9 @@ uint16_t dim_fader_tick(dim_fader_t *f) {
         return hold_tick(f);
     }
     if (f->timed_left) {
-        /* A timed move: the even position for the time gone. d <= 1000 and the time < 2^22 ms:
-         * the product fits 32 bits. */
+        /* A timed move: the even position for the time gone. */
         f->timed_left = f->timed_left > DIM_TICK_MS ? f->timed_left - DIM_TICK_MS : 0;
-        uint16_t a = f->timed_from, b = f->timed_to;
-        uint16_t d = a > b ? (uint16_t)(a - b) : (uint16_t)(b - a);
-        uint16_t m = (uint16_t)((uint32_t)d * (f->timed_total - f->timed_left) / f->timed_total);
-
-        f->current    = b > a ? (uint16_t)(a + m) : (uint16_t)(a - m);
+        f->current    = timed_at(f);
         f->floor_hold = 0;
         f->from_dark  = 0;
         f->acc        = 0;

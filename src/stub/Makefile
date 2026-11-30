@@ -77,6 +77,7 @@ SOURCES := \
 	$(SRC_DIR)/zigbee/stock_nv.c \
 	$(SRC_DIR)/zigbee/nwk_sec.c \
 	$(SRC_DIR)/zigbee/tclk_check.c \
+	$(SRC_DIR)/zigbee/downlink_hint.c \
 	$(SRC_DIR)/zigbee/factory_identity.c \
 	$(MCU_IMAGE_SRC) \
 	$(SRC_DIR)/zigbee/dimmer_cluster.c \
@@ -98,9 +99,21 @@ INCLUDES := \
 CFLAGS := -Wall -Wno-unused-parameter -Wno-unused-variable -g -O0 \
     -DHAL_STUB -DSTACK_BUILD=1001 -D_DEFAULT_SOURCE -DVERSION_STR="0.0.0" \
 	-DNVM_MIGRATIONS_VERSION=1 -DSECONDARY_MCU_IMAGE -DMCU_FLASHER_DUMP -DDIMMER_SCENES -DDIMMER_BINDINGS -DTUYA_MCU_SLOW_VALUE_ANSWERS -DHK_DIMMER \
+	-DDIMMER_REMOTE_HOLD \
 	-std=c99
 
 LDFLAGS := -lpthread
+
+# NO_MCU_FLASHER=1: the shape of the 1 MB map's transition build (src/telink/Makefile
+# TRANSITION=1): without the SWD master, its bit protocol and the carried PY32 bootloader; the
+# carried app stays. The stub's PY32 model and pin layer (stub/hal/swd_*.c) stay: nothing drives
+# them then (tests/test_no_mcu_flasher.py).
+NO_MCU_FLASHER ?=
+ifeq ($(NO_MCU_FLASHER),1)
+SOURCES := $(filter-out $(SRC_DIR)/base_components/swd.c $(SRC_DIR)/zigbee/mcu_flasher.c \
+	$(SRC_DIR)/zigbee/secondary_mcu_boot.c,$(SOURCES))
+CFLAGS += -DNO_MCU_FLASHER
+endif
 
 # e.g. EXTRA_CFLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all"
 EXTRA_CFLAGS ?=

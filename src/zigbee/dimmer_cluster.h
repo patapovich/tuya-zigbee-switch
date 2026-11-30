@@ -33,10 +33,19 @@ typedef struct {
 
     /* genOnOff: onoff, startup, [countdown]; genLevelCtrl after them: current level, on
      * level, default move rate, options, on level local, brightness transition, [start-up
-     * level] ([]: boards with an image and the HK builds only). */
+     * level] ([]: boards with an image and the HK builds only), {remote local} ({}:
+     * DIMMER_REMOTE_HOLD builds only). */
+#ifdef DIMMER_REMOTE_HOLD
+    hal_zigbee_attribute attr_infos[11];
+#else
     hal_zigbee_attribute attr_infos[10];
+#endif
     hal_zigbee_attribute multistate_attr_infos[4];   // wall switch gestures (own MCU, HK)
+#ifdef HK_DIMMER
+    hal_zigbee_attribute ballast_attr_infos[7];      // ..., the start boost's level and fade (HK)
+#else
     hal_zigbee_attribute ballast_attr_infos[5];      // min/max level, [start boost, lamp compensation, custom curve] (lightingBallastCfg)
+#endif
 #ifdef DIMMER_BINDINGS
     hal_zigbee_attribute switch_type_attr_infos[11]; // ..., bind mode, double / triple press action, follow (3)
 #else
@@ -66,6 +75,13 @@ typedef struct {
     uint8_t              startup_written;
     uint16_t             identify_time;
     uint16_t             start_boost;
+#ifdef HK_DIMMER
+    /* The virtual MCU's own (DPs 182..185, lightingBallastCfg 0xff13 / 0xff14): the start
+     * boost's level (% of the output min..max) and its fade down (ms), as its dump and answers
+     * tell. */
+    uint8_t              start_boost_level;
+    uint16_t             start_boost_fade;
+#endif
 
     /* Open Dimmer 2.2.8's lamp compensation (DP 172 / 173, lightingBallastCfg 0xff11), in
      * levels like the min and max: lamp_comp_mcu as the MCU last said (0xFF: it has not said it
@@ -171,6 +187,28 @@ typedef struct {
     uint16_t             move_acc;
     uint8_t              default_move_rate;
     uint8_t              default_move_rate_saved;
+
+#ifdef DIMMER_REMOTE_HOLD
+    /* Bound remotes like the wall switch (Level Control 0xff13, NV-kept: _saved as in NV), the
+     * bits of zigbee/dimmer_remote_hold.h. The remote hold (DIMMER_REMOTE_HOLD_BIT): a network
+     * Move goes the way the dimmer picks and stops at the minimum with the light on.
+     * remote_hold_last: the way of the last such hold since the light came on
+     * (DIMMER_REMOTE_HOLD_NONE, _UP, _DOWN), remote_hold_open: its Stop has not come yet,
+     * remote_hold_start_at: hal_millis() of its Move, remote_hold_end_at: hal_millis() of its
+     * end, never 0 (its Stop, or the end of the range before it; 0: running). The remote double
+     * tap (DIMMER_REMOTE_TAP_BIT): remote_tap the window (DIMMER_REMOTE_TAP_NONE, _OFF: the off
+     * of a Toggle waits for remote_tap_task, _ON: a Toggle switched the light on),
+     * remote_tap_at: hal_millis() of that Toggle. */
+    uint8_t              remote_local;
+    uint8_t              remote_local_saved;
+    uint8_t              remote_hold_last;
+    uint8_t              remote_hold_open;
+    uint8_t              remote_tap;
+    uint32_t             remote_hold_start_at;
+    uint32_t             remote_hold_end_at;
+    uint32_t             remote_tap_at;
+    hal_task_t           remote_tap_task;
+#endif
 
     /* The MCU fades towards a written level and reports where it is on the
      * way. While a fade we started is running, those reports are kept aside

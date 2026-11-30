@@ -70,13 +70,17 @@ channel 162 + 2k + ch (values): k 0 wall switch mode (0 normal, 1 detached, 2 of
 last one; kept in steps of 4), 2 identify (s, at most 255, not saved), 3 start boost (ms, steps of 50 up to 750), 4
 fast press (0 / 1), 5 the lamp compensation (of 1000, kept in steps of 4, at most 252; Open Dimmer 2.2.8's DP 172 /
 173); and 2.2.8's DP 180, both channels' switch options (bits set = off: 0 / 1 the long press from off's rise, 2 / 3
-the double tap to full; written as mask << 8 | bits). The dump has, per channel, DPs 1..6 / 7..12, 103 / 104 and
-162..173 (not identify); DP 14, DP 180 and the settings 0x70.. follow in a frame of their own. Open Dimmer 2.2.8's
-custom curve DPs (174..179) and DP 181 it does not have: its custom curves are Basic 0xff3a / 0xff3b, and it counts
-the wall switch presses of a network reset itself, from the module's `multi_press_reset_count` (as Open Dimmer's
-DP 181 acts: closures of one switch within 10 s of the first, 0 never, 1..7 act as 8; the channel blinks 3 s, then
-the reset request 0x03 goes). Its slow zones (Open Dimmer's DPs 152 / 157 and 154 / 159) are Basic attributes of the
-module itself, 0xff3c / 0xff3d (`fade_off_slow_zone` L1 / L2) and 0xff3e / 0xff3f (`hold_slow_zone`), % of min..max.
+the double tap to full; written as mask << 8 | bits). Of its own, after Open Dimmer 2.2.8's DPs: per channel the start
+boost's level, DP 182 / 183 (%, 1..100 of the channel's output from its min to its max whatever the curve; 100 the
+max, as before), and its fade, DP 184 / 185 (ms, steps of 50 up to 1000; 0 at once, as before), lightingBallastCfg
+0xff13 / 0xff14 of the dimmer endpoints (`start_boost_level`, `start_boost_fade`). The dump has, per channel, DPs 1..6
+/ 7..12, 103 / 104 and 162..173 (not identify); DP 14, DP 180, the settings 0x70.. and 182..185 follow in a frame of
+their own. Open Dimmer 2.2.8's custom curve DPs (174..179) and DP 181 it does not have: its custom curves are Basic
+0xff3a / 0xff3b, and it counts the wall switch presses of a network reset itself, from the module's
+`multi_press_reset_count` (as Open Dimmer's DP 181 acts: closures of one switch within 10 s of the first, 0 never,
+1..7 act as 8; the channel blinks 3 s, then the reset request 0x03 goes). Its slow zones (Open Dimmer's DPs 152 / 157
+and 154 / 159) are Basic attributes of the module itself, 0xff3c / 0xff3d (`fade_off_slow_zone` L1 / L2) and 0xff3e /
+0xff3f (`hold_slow_zone`), % of min..max.
 
 The fades, holds and boosts are Open Dimmer's fader (`hk_fader.c`, a port of open-dimmer `dim_core.c`, its times
 in ms): ticked every 10 ms (a 50 Hz half cycle, as its rates are per one) and sampled once per 20 ms frame. A fade
@@ -89,7 +93,13 @@ module's own: `hold_time` is the hold's pace over min..max (Open Dimmer's: over 
 fader, so a narrowed range holds as long; a change the fade settings make at once (fade time 0)
 goes in one frame with the MCU's own ramp (`mcu_ramp`; from dark the minimum first at ramp 0); the lamp
 compensation takes the HK32's output as linear in the conduction time (not measured) and never sends a level below
-the range's minimum (3).
+the range's minimum (3); the start boost goes to `start_boost_level` (the lowest value that goes out that % of the
+way from the minimum's output to the maximum's whatever the curve, e.g. 30 % of `min_level` 40 .. `max_level` 200
+about 88; never below the level it goes to, which is kick enough) and after it fades in `start_boost_fade`
+from where the light is to that level (a new level or a timed move on the way: on from where the light is, in the
+time the fade has left); a hold from dark fades to its minimum (its level reports show the minimum meanwhile), a
+hold let go in the fade keeps the minimum, a lit hold that begins in it (`long_press_from_off` off, a press right
+after an on from dark) starts where the boost goes, an off in it goes out from the minimum as one during the boost.
 
 The module writes one change in parts (the network's time, the on, then the level; tuya_secondary_mcu.c
 sends one write at a time, each after the virtual MCU's answer): no frame goes to the dimming MCU while such
@@ -111,12 +121,19 @@ down, and an on 300 ms after an off at once dropped to the minimum first. With n
 Its NV item (`NV_ITEM_HK_DIMMER`, layout 5) is laid out by the compiler: the Telink build aligns a struct to 4
 bytes, so the deployed layout 4 item is 40 bytes there (36 in the stub) and layout 5 is 56 (54). A layout is read by
 its own size, the largest first (a Telink read takes an item whose size is a multiple of the length asked for).
+The start boosts' level and fade are an item of their own (`NV_ITEM_HK_BOOST`, 73: version 1, the levels, the fades
+/ 50 ms, 8 bytes), not a layout 6: a build before them would not find its layout 5 item in a layout 6 one (a stale
+copy until the NV sector is next compacted, then its defaults). So item 67 stays the layout 5 item an earlier build
+reads after a downgrade, and a unit without item 73 boosts as before (100 %, no fade); none is written until one of
+them changes.
 
 ## Updating a unit that runs an earlier build
 
 - Converter first: put the regenerated external converter into Zigbee2MQTT and restart it before the OTA
   (or with it), then Reconfigure after the OTA. With an older converter the device's `power_on_behavior` goes to
   endpoint 1 only, which this firmware takes as L1's (DP 103) and no longer as DP 14 for both channels.
+- `start_boost_level` / `start_boost_fade` are new: 100 % and 0 s, the boost as before, until they are set. They
+  show a value after the Reconfigure (the converter reads them on their own: a build before them refuses that read).
 - The wall switch presses of a network reset count from the update on, with the `multi_press_reset_count` the
   unit holds (default 10, stored but unused before): set it first (0: never) and read it back.
 - Check on a spare unit, as the stub cannot (contact bounce): a toggle and a state switch count one closure per
@@ -175,6 +192,9 @@ Output (the dimming MCU and the power board):
   and the case with a filament or halogen lamp.
 - [ ] **A same-level frame at ramp 0** (the keep-alive after 60 s, the second sending after a power-up): no blip
   of a lit lamp.
+- [ ] **A start boost below the max.** On an LED lamp that needs `start_boost` from dark: the lowest
+  `start_boost_level` that still starts it at the minimum, and that a `start_boost_fade` of 0.2..0.5 s down from
+  there looks smooth (the HK32 gets one level per frame at ramp 0, as a hold's steps).
 - [ ] **The HK32's start-up time** against the first sending 1.5 s after a power-up (`HK_BOOT_DELAY_MS`): a lamp
   with power-on `on` or `previous` must light at the first sending, not only at the second (4 s).
 - [ ] **B1 during a restart of the ZT3L** (an OTA, a config write, the watchdog): no stray bytes the HK32 takes for

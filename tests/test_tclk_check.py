@@ -18,13 +18,14 @@ Here:
 - the Telink wraps cut out of zigbee_security.c and built for the host over stand-ins: what they
   pass on, that the request is read before the stack takes its buffer over, the type swap only
   with UPDDEV_PLAIN_COPY, which Mgmt_Permit_Joining opens joining network-wide;
-- the build: the wraps, the source and TCLK_CHECK only in router builds but the ZDMS16-2's, the
-  define only with UPDDEV_PLAIN_COPY=1 and MCU_DUMP=1 (no release build sets it), and tc32-gcc's
-  code of the wrap writes nothing without it;
+- the build: the wraps, the source and TCLK_CHECK only in router builds but the ZDMS16-2's
+  transition build (ROOM_512K), the define only with UPDDEV_PLAIN_COPY=1 and MCU_DUMP=1 (no
+  release build sets it), and tc32-gcc's code of the wrap writes nothing without it;
 - where the HAL ends it at a join of its own;
-- the stub (src/stub/hal/zigbee.c and the `tclk` command) on the TS110E and a relay: the
-  attribute, the window, the permit, the report, the steering join, a restart;
-- the converter: the new value, the TS110E's Basic bind."""
+- the stub (src/stub/hal/zigbee.c and the `tclk` command) on the TS110E, the ZDMS16-2 and a
+  relay: the attribute, the window, the permit, the report, the steering join, a restart;
+- the converter: the new value, the TS110E's Basic bind, the description on the TS110E and on
+  the ZDMS16-2 (whose builds on the 1 MB map after the transition have the check)."""
 import ctypes
 import json
 import os
@@ -607,19 +608,41 @@ def make_vars(**overrides) -> dict:
 
 WRAPS = ["--wrap=ss_apsmeUpdateDevReq", "--wrap=ss_apsTunnelCmdHandle",
          "--wrap=zdo_mgmtPermitJoinIndicate"]
+# every Telink build's, end devices' too: the NWK frame counter's periodic save
+# (tests/test_nwk_frame_counter_resets.py)
+FRAME_COUNTER_WRAP = "--wrap=zdo_ssInfoUpdate"
+
+
+# board.mk's variables of each kind of build: the ZDMS16-2's two on the 1 MB map (OTA_LINK_VARS:
+# FLASH_MAP=1M, the normal build and TRANSITION=1)
+ZDMS16_2_BUILDS = [{"DIMMER_ONLY": "1", "SECONDARY_MCU_IMAGE": "1", "FLASH_MAP": "1M"},
+                   {"DIMMER_ONLY": "1", "SECONDARY_MCU_IMAGE": "1", "FLASH_MAP": "1M", "TRANSITION": "1"}]
 
 
 @pytest.mark.parametrize("extra, checked", [({}, True), ({"DIMMER_ONLY": "1", "HK_DIMMER": "1"}, True),
+                                            (ZDMS16_2_BUILDS[0], True), (ZDMS16_2_BUILDS[1], False),
                                             ({"DIMMER_ONLY": "1", "SECONDARY_MCU_IMAGE": "1"}, False)],
-                         ids=["plain", "ts110e", "zdms16_2"])
-def test_routers_but_the_zdms16_2_link_the_wraps_and_end_devices_not(extra, checked):
-    """The ZDMS16-2 (SECONDARY_MCU_IMAGE) leaves the check out: no room in its image."""
+                         ids=["plain", "ts110e", "zdms16_2", "zdms16_2_transition", "image_512k"])
+def test_routers_but_the_zdms16_2_transition_link_the_wraps_and_end_devices_not(extra, checked):
+    """The ZDMS16-2 (SECONDARY_MCU_IMAGE) has the check in its normal build on the 1 MB map; its
+    transition build (and a build of it on the 512 KB map, no board's) leaves it out, for room
+    below the 512 KB map's OTA limit (ROOM_512K). Other parts wrap stack functions in the same
+    builds: the "secure all" check's first link status (every router, test_nwk_sec.py), the
+    downlink hint's NWK decryption (the same routers as the check, test_downlink_hint.py), the
+    NWK frame counter's save (every build)."""
     router = make_vars(DEVICE_TYPE="router", **extra)
-    assert [f for f in router["LNK_FLAGS"] if f.startswith("--wrap=")] == (WRAPS if checked else [])
+    # the check's own wraps only, in their order
+    assert [f for f in router["LNK_FLAGS"] if f in WRAPS] == (WRAPS if checked else [])
+    # and the others', each once
+    others = ["--wrap=tl_zbNwkLinkStatusStart", FRAME_COUNTER_WRAP]
+    if checked:
+        others.append("--wrap=ss_nwkDecryptFrame")
+    assert sorted(f for f in router["LNK_FLAGS"] if f.startswith("--wrap") and f not in WRAPS) == \
+        sorted(others)
     assert ("hal/zigbee_security.c" in router["TELINK_SOURCES"]) == checked
     assert ("-DTCLK_CHECK" in router["DEVICE_DEFS"]) == checked
     ed = make_vars(DEVICE_TYPE="end_device", **extra)
-    assert not [f for f in ed["LNK_FLAGS"] if f.startswith("--wrap")]
+    assert [f for f in ed["LNK_FLAGS"] if f.startswith("--wrap")] == [FRAME_COUNTER_WRAP]
     assert "hal/zigbee_security.c" not in ed["TELINK_SOURCES"]
     assert "-DTCLK_CHECK" not in ed["DEVICE_DEFS"]
 
@@ -717,7 +740,7 @@ def test_tc32_code_of_the_wrap_writes_nothing_without_the_flag(tmp_path, extra):
 
 def test_a_join_of_its_own_ends_it_in_the_hal():
     """In the SUCCESS of a commissioning, only after steering (a rejoin keeps the key), and only
-    in builds with the check (TCLK_CHECK: routers but the ZDMS16-2)."""
+    in builds with the check (TCLK_CHECK: routers but the ZDMS16-2's transition build)."""
     body = function_text(NETWORK_C.read_text(), "bdb_commissioning_callback")
     success = body[body.index("case BDB_COMMISSION_STA_SUCCESS:"):
                    body.index("case BDB_COMMISSION_STA_IN_PROGRESS:")]
@@ -730,10 +753,11 @@ def test_a_join_of_its_own_ends_it_in_the_hal():
 
 # --- the stub ---------------------------------------------------------------------------------
 
-# The boards with the check (the stub, built with every feature, has it on every config: the
-# ZDMS16-2 build leaves it out, test_routers_but_the_zdms16_2_link_the_wraps_and_end_devices_not)
+# The boards with the check (the stub, built with every feature, has it on every config; the
+# ZDMS16-2 in its normal builds on the 1 MB map, its transition build leaves it out,
+# test_routers_but_the_zdms16_2_transition_link_the_wraps_and_end_devices_not)
 BOARDS = [(n, board(n)["config_str"], dp_config_of(board(n)))
-          for n in ("MODULE_TUYA_TS110E_3MPWQZUU",)]
+          for n in ("MODULE_TUYA_TS110E_3MPWQZUU", "MODULE_AVATTO_ZDMS16_2")]
 PERMIT_S = 254                          # Zigbee2MQTT's "permit join" time
 
 
@@ -971,11 +995,8 @@ console.log(JSON.stringify({{
     assert out["beyond"] == []
     assert out["values"] == ["unsecured", "secured", "repaired_at_start", "repaired_at_join",
                              "tc_link_key_stale"]
-    if model == "ZDMS16-2":
-        # its build has no check: the value stays (the entity's options), the text leaves it out
-        assert "tc_link_key_stale" not in out["description"]
-    else:
-        text = out["description"]
-        assert ("tc_link_key_stale: while joining was open to the whole network (not via one "
-                "device), the coordinator answered none of the last 3 devices" in text)
-        assert text.rstrip(".").endswith("re-pair the module")       # the last step
+    # both have the check (the ZDMS16-2 in its builds on the 1 MB map after the transition)
+    text = out["description"]
+    assert ("tc_link_key_stale: while joining was open to the whole network (not via one "
+            "device), the coordinator answered none of the last 3 devices" in text)
+    assert text.rstrip(".").endswith("re-pair the module")           # the last step

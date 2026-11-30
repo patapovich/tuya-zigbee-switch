@@ -158,6 +158,12 @@ Please describe what you are working on, under ## Upcoming
       (let go in the boost: the minimum); an off in it goes out from the minimum; none after a
       restart of the module alone, nor for a hold from off while the light still fades out
       (Open Dimmer boosts from a dark output only)
+    - `start_boost_level` (1..100 %, default 100) and `start_boost_fade` (0..1 s, steps of
+      0.05, default 0), the module's own (lightingBallastCfg 0xff13 / 0xff14, DPs 182..185, NV
+      item 73): the boost goes to that share of the output from min_level to max_level
+      (whatever the curve; 100: max_level, as before), then fades down to the level in that
+      time instead of the jump (0: at once, as before). A hold from dark reports its minimum
+      through the boost and its fade; a lit hold begun in the fade starts where the boost goes
   - Network reset by wall switch presses: `multi_press_reset_count` closures of one wall switch
     (any type, not one whose switch_mode is off; a toggle or state switch's closures, not its
     changes), each within 10 s of the first (0: never; 1..7 act as 8): its channel blinks 3 s,
@@ -250,21 +256,23 @@ Please describe what you are working on, under ## Upcoming
   after it saved whatever RAM held. A reset of a module on no network does not restart it.
   Other boards keep the leave in place (a relay would drop for the restart and take its
   power-on setting)
-- Telink routers (not the ZDMS16-2: no room in its image): joins through a router that the trust
-  centre no longer reads are told. With a unique trust centre link key (after a key exchange)
-  the stack sends a joining child's Update Device only APS-encrypted, and a trust centre that
-  holds another key for the router drops it: no device joins through the router, and nothing
-  else shows it. Nothing is sent to find out: after such an Update Device the router waits 2 s
-  for the trust centre's tunnel; 3 in a row without one make Basic 0xff5d say 4
-  (`tc_link_key_stale` in Z2M), reported to the Basic cluster's bindings; a tunnel or a join of
-  its own ends it (RAM only). Only while joining is open to the whole network (the last
-  Mgmt_Permit_Joining was the coordinator's broadcast and the router's permit of it runs): a
-  coordinator that does not allow joins itself drops the Update Devices whatever the key
-  (joining allowed via one router only, a removed device's trust centre rejoins). On the
-  TS110E the converter binds the Basic cluster at configure for the report: a unit paired
-  before needs a Reconfigure. `UPDDEV_PLAIN_COPY=1` builds (bench only: make stops without
-  `MCU_DUMP=1`; not tried on hardware) also send the Update Device with the network key alone,
-  as the stack does with a global key
+- Telink routers (the ZDMS16-2 in its normal builds on the 1 MB flash map, see
+  [changelog_home_dimmer.md](changelog_home_dimmer.md); not in its transition build, left out
+  there for room on the 512 KB map): joins through a router that the trust centre no longer reads
+  are told. With a unique trust centre link key (after a key exchange) the stack sends a joining
+  child's Update Device only APS-encrypted, and a trust centre that holds another key for the
+  router drops it: no device joins through the router, and nothing else shows it. Nothing is sent
+  to find out: after such an Update Device the router waits 2 s for the trust centre's tunnel; 3
+  in a row without one make Basic 0xff5d say 4 (`tc_link_key_stale` in Z2M), reported to the
+  Basic cluster's bindings; a tunnel or a join of its own ends it (RAM only). Only while joining
+  is open to the whole network (the last Mgmt_Permit_Joining was the coordinator's broadcast and
+  the router's permit of it runs): a coordinator that does not allow joins itself drops the
+  Update Devices whatever the key (joining allowed via one router only, a removed device's trust
+  centre rejoins). On the TS110E the converter binds the Basic cluster at configure for the
+  report: a unit paired before needs a Reconfigure. A ZDMS16-2 has that bind from configure with
+  Open Dimmer or the SWD master. `UPDDEV_PLAIN_COPY=1` builds (bench only: make stops without
+  `MCU_DUMP=1`; not tried on hardware) also send the Update Device with the network key alone, as
+  the stack does with a global key
 - ZDMS16-2 (Open Dimmer): the MCU's build is Basic 0xff5f (uint16, read only), what Open Dimmer
   said in its identity answer, reported to the Basic cluster's bindings after the version; Z2M
   shows it as the diagnostic `mcu_build` (a unit paired before: after a Reconfigure or the next
@@ -280,6 +288,35 @@ Please describe what you are working on, under ## Upcoming
 - Builds of a tree that differs from its commit in what goes into the image (files under
   `src/`, the board database, `board.mk`, `VERSION`, `NVM_MIGRATIONS_VERSION`) get a `+` after
   the hash in the build id (`swBuildId`) and the file names
+- ZDMS16-2: `remote_hold_like_wall_switch` per channel (bit 0 of Level Control 0xff13, NV; off
+  by default), in the normal builds on the 1 MB flash map (see
+  [changelog_home_dimmer.md](changelog_home_dimmer.md)). On, the hold of a remote or a switch
+  bound to the channel (a Move or Move with On/Off) goes the way the module picks, as Open Dimmer
+  picks its wall switch hold's: a Move with On/Off from off comes on at the minimum and goes up;
+  at or near the minimum up, at or near the maximum down; the other way within 2 s of the last
+  such hold's end; else towards the far end. Down it stops at the minimum with the light on (no
+  off at the bottom, unlike ZCL's Move with On/Off). The release and the rate are the sender's,
+  as before. A Move without On/Off while the light is off (ExecuteIfOff) is no hold and goes the
+  sender's way. A Move again within 0.5 s of a hold's start, before its Stop (a switch bound to
+  the light and to a group of it), keeps that hold's way. For a switch with one button for both
+  ways, whose holds only alternate up and down; off, a remote with separate up and down buttons
+  keeps the way it sends. Z2M: shown with the Open Dimmer settings (Open Dimmer 2.2 or later, or
+  `open_dimmer_settings: show`), read at configure
+- ZDMS16-2: `remote_double_tap` per channel (bit 1 of the same Level Control 0xff13, the same NV;
+  off by default), in the same builds (see [changelog_home_dimmer.md](changelog_home_dimmer.md)).
+  On, two Toggles from the network within 500 ms take the light to full (MoveToLevelWithOnOff 254
+  in 0.4 s, as the wall switch's double tap for its bound lights): a Toggle that would switch the
+  light off waits 500 ms for a second one, else its off comes then; a Toggle that switches the
+  light on acts at once, and a second one within 500 ms goes to full instead of off. After a
+  double tap the next Toggle starts again. On, Off, the level commands, any off of the light and
+  Open Dimmer's wall switch gestures in the normal mode end the window and drop a waiting off;
+  Stop does not. As an On or a level command also ends the window of a Toggle's on, a hub that
+  adapts the light as it comes on can turn a double tap from off into an on and an off. For a
+  switch that sends one Toggle per tap (this firmware's in the momentary mode with `action_mode`
+  toggle_simple, the default). With it on, every Toggle that switches the light off acts 0.5 s
+  later, also one from Home Assistant or Zigbee2MQTT. Z2M: two settings on the one attribute; a
+  write reads it first and keeps the other bit
+- Z2M: `level_move_rate` (a switch's) says levels per second; it said steps per ms
 
 ## 1.1.3
 

@@ -6,17 +6,28 @@ network status, leave) only while ss_ib.secureAllFresh is set; data frames look 
 level alone. It sets the flag only at a factory-new start-up and otherwise restores the security
 record from NV as it is, so a record saved once with the flag 0 kept the module's NWK commands
 unsecured through every restart, leave and join, and routers of this firmware drop those. The
-HAL now checks the flag after bdb_init() and after every join or rejoin, puts it back and saves
-the record; Basic 0xff5d tells what it found.
+HAL now checks the flag after bdb_init() and at every join or rejoin, puts it back and saves the
+record; Basic 0xff5d tells what it found. On routers the join's check runs right before the
+stack's first link status after it (a wrap of tl_zbNwkLinkStatusStart): the stack sends that one
+before it tells the application of the join, and on the bench the check at the join's
+commissioning SUCCESS alone let it go out unsecured; that check stays as a second one.
 
 Here:
 - the decision (nwk_sec_check_state) on the host, every input;
-- the Telink HAL's check and the debug builds' clear (telink/hal/zigbee_network.c), cut out and
-  built for the host over a stand-in of the security record with the SDK's layout of byte 62:
-  only the flag changes, the record is saved exactly when it has to be;
-- where the HAL calls it (after the floor in bdb_init, first in a join's SUCCESS);
-- the stub's model of the stack (src/stub/hal/zigbee.c): start-up, join, leave, the attribute,
-  the debug builds' test hook (Basic 0xff5e), a build without the hook;
+- the Telink HAL's check, its wrap of the link status start and the debug builds' clear
+  (telink/hal/zigbee_network.c), cut out and built for the host over a stand-in of the security
+  record with the SDK's layout of byte 62: only the flag changes, the record is saved exactly
+  when it has to be, the link status goes out after the check;
+- where the HAL calls it (after the floor in bdb_init, before the first link status of each
+  start as a router, first in a join's SUCCESS), the wrap linked in every router build;
+- the router library (libzb_router.a): its only call of the link status start from another
+  object is the start's (zdo_startup_complete), after the device announce and before the
+  application hears of it; the start runs from the task queue, after the start-up's check, and
+  no longer factory new; it sends a link status at once, secured by the flag then; the 15 s
+  period's call stays inside nwk.o; and the linked image as the wrap leaves it;
+- the stub's model of the stack (src/stub/hal/zigbee.c): start-up, join, rejoin, leave, the first
+  and the periodic link status, an end device (no link status), the attribute, the debug builds'
+  test hook (Basic 0xff5e), a build without the hook;
 - the test hook only in debug builds (MCU_FLASHER_DUMP), in the source and in the symbols;
 - Basic attribute ids unique in every build variant, and none taken on another branch."""
 import ctypes
@@ -42,6 +53,7 @@ ATTR_NWK_SEC = 0xFF5D
 ATTR_NWK_SEC_TEST = 0xFF5E
 UNSECURED, SECURED, REPAIRED_AT_START, REPAIRED_AT_JOIN = range(4)
 TEST_RAM, TEST_NV, TEST_RESET = 0xA1, 0xA2, 0xA3
+TEST_RESET_DELAY_MS = 500   # NWK_SEC_TEST_RESET_DELAY_MS
 SEC_ALL = 0x08           # byte 62, bit 3: secureAllFresh
 FRESH = 0x4D             # a factory-new start-up: level 5, the flag, slot 0, link key flag 1
 JOINED = 0x5D            # ... and after a join (the network key in slot 1)
@@ -133,7 +145,8 @@ def test_a_repair_stays_told_until_the_next_start_up(decision):
 
 # What the cut-out HAL code needs: the security record (ss_info_base_t, 81 bytes on the TLSR8258:
 # byte 62 after 3 u32, a pointer, 2 x 18 bytes of key material, a u16 and an 8-byte address; the
-# bit fields as security_service.h has them), the factory-new state and the save.
+# bit fields as security_service.h has them), the factory-new state, the save and the stack's
+# link status start (which sends a link status at once, secured by byte 62 then).
 GLUE = r"""
 #include <stdbool.h>
 #include <stdint.h>
@@ -160,9 +173,18 @@ void zdo_ssInfoSaveToFlash(void) { saves++; memcpy(saved, &ss_ib, sizeof(ss_ib))
 /* the SDK's: points the trust centre link key by the flag in bits 6-7 (the record as it is then) */
 static u8 fixed_with[81];
 void bdb_globalLinkKeyFix(bool fn) { key_fixes++; key_fix_arg = fn; memcpy(fixed_with, &ss_ib, 81); }
+static int starts, saves_at_start;
+static u8  started_with;
+void __real_tl_zbNwkLinkStatusStart(void) {
+    starts++; saves_at_start = saves; started_with = ((const u8 *)&ss_ib)[62];
+}
 GLUE_SOURCE
 uint8_t g_nwk_sec_state = NWK_SEC_SECURED;
 void h_check(u8 repaired) { nwk_sec_check(repaired); }
+void h_start(void) { starts = 0; saves_at_start = -1; __wrap_tl_zbNwkLinkStatusStart(); }
+int h_starts(void) { return starts; }
+int h_saves_at_start(void) { return saves_at_start; }
+int h_started_with(void) { return started_with; }
 void h_clear(u8 in_nv) { hal_zigbee_nwk_sec_clear(in_nv); }
 void h_set(const u8 *rec, int fn) { memcpy(&ss_ib, rec, 81); factory_new = fn; saves = key_fixes = 0; key_fix_arg = -1; }
 int h_key_fixes(void) { return key_fixes; }
@@ -188,6 +210,7 @@ def debug_block(text: str, name: str) -> str:
 def glue(tmp_path_factory):
     text = NETWORK_C.read_text()
     source = "\n".join([byte_62_block(text), function_text(text, "nwk_sec_check"),
+                        function_text(text, "__wrap_tl_zbNwkLinkStatusStart"),
                         debug_block(text, "hal_zigbee_nwk_sec_clear")])
     d = tmp_path_factory.mktemp("glue")
     (d / "glue.c").write_text(GLUE.replace("GLUE_SOURCE", source))
@@ -319,6 +342,33 @@ def test_the_debug_clear_clears_only_the_flag(glue, in_nv):
         assert glue.h_saves() == in_nv
 
 
+@pytest.mark.parametrize("factory_new", [0, 1])
+def test_the_wrap_repairs_before_the_stack_sends_the_link_status(glue, factory_new):
+    """The HAL's wrap of the stack's link status start, for every byte 62 and every state before:
+    the stack's start runs once, after the check, so the link status it sends at once sees the
+    repaired byte (secured wherever there is a level); the repair is saved before it (unless
+    factory new: the stack has cleared that flag before it calls the start, so 0 is the case on a
+    unit) and told as one of a join; a byte that needs nothing is not written and the state is
+    kept (a start-up's repair stays told)."""
+    for b62 in range(256):
+        want = repaired_byte(b62)
+        for before in range(4):
+            rec = record(b62)
+            glue.h_set(rec, factory_new)
+            glue.h_state().contents.value = before
+            glue.h_start()
+            got = glue.h_started_with()
+            assert glue.h_starts() == 1, hex(b62)
+            assert got == (b62 if want is None else want), hex(b62)
+            assert bytes(glue.h_rec().contents) == rec[:62] + bytes([got]) + rec[63:], hex(b62)
+            if b62 & 7:
+                assert got & SEC_ALL and not got & 0x20, hex(b62)     # secured, slot 0 or 1
+            saved = int(want is not None and not factory_new)
+            assert glue.h_saves() == glue.h_saves_at_start() == saved, hex(b62)
+            assert glue.h_state().contents.value == \
+                expected(b62 & 7, want is None, REPAIRED_AT_JOIN, before)[1], (hex(b62), before)
+
+
 # --- where the HAL calls it ------------------------------------------------------------------
 
 def test_the_start_up_check_comes_after_bdb_init_and_the_floor():
@@ -335,9 +385,252 @@ def test_a_join_or_rejoin_checks_first():
     assert m and m.group(1) == "nwk_sec_check(NWK_SEC_REPAIRED_AT_JOIN);"
 
 
-def test_the_check_runs_at_those_two_places_only():
+LINK_STATUS_WRAP = "--wrap=tl_zbNwkLinkStatusStart"
+
+
+def test_the_wrap_checks_right_before_the_stacks_link_status_start():
+    """The router's first link status after each start (a start-up on a network, a join, a
+    rejoin): the check, then the stack's start, which sends it. Told as a join's repair: a
+    start-up's check after bdb_init() has run before (test_the_start_up_check_comes_after...)."""
     text = NETWORK_C.read_text()
-    assert len(re.findall(r"^\s+nwk_sec_check\(", text, re.M)) == 2
+    wrap = function_text(text, "__wrap_tl_zbNwkLinkStatusStart")
+    body = [line.strip() for line in wrap.splitlines()[1:-1] if line.strip()]
+    assert body == ["nwk_sec_check(NWK_SEC_REPAIRED_AT_JOIN);", "__real_tl_zbNwkLinkStatusStart();"]
+    head = text[:text.index(wrap)]
+    assert head[head.rindex("#if"):].startswith("#ifdef ZB_ROUTER_ROLE\n")   # no ED library call
+    assert text[text.index(wrap) + len(wrap):].lstrip().startswith("#endif")
+    assert "void __real_tl_zbNwkLinkStatusStart(void);" in head
+
+
+def test_the_check_runs_at_those_three_places_only():
+    """After bdb_init(), in the wrap of the link status start, in a join's SUCCESS."""
+    text = NETWORK_C.read_text()
+    calls = re.findall(r"^\s+nwk_sec_check\((\w+)\);", text, re.M)
+    assert calls == ["NWK_SEC_REPAIRED_AT_JOIN"] * 2 + ["NWK_SEC_REPAIRED_AT_START"]
+    places = [function_text(text, f) for f in ("__wrap_tl_zbNwkLinkStatusStart",
+                                                "bdb_commissioning_callback",
+                                                "telink_zigbee_hal_bdb_init")]
+    assert [p.count("nwk_sec_check(") for p in places] == [1, 1, 1]
+    assert len(re.findall(r"^\s+nwk_sec_check\(", text, re.M)) == 3
+
+
+ROUTER_BUILDS = {   # board.mk's variables of each kind of router build: the ZDMS16-2's two on
+    # the 1 MB map (OTA_LINK_VARS: FLASH_MAP=1M, the normal build and TRANSITION=1)
+    "plain": {},
+    "ts110e": {"DIMMER_ONLY": "1", "HK_DIMMER": "1"},
+    "zdms16_2": {"DIMMER_ONLY": "1", "SECONDARY_MCU_IMAGE": "1", "FLASH_MAP": "1M"},
+    "zdms16_2_transition": {"DIMMER_ONLY": "1", "SECONDARY_MCU_IMAGE": "1", "FLASH_MAP": "1M",
+                            "TRANSITION": "1"},
+}
+
+
+@pytest.mark.parametrize("build", ROUTER_BUILDS)
+def test_every_router_build_links_the_wrap_and_no_end_device(build):
+    """The ZDMS16-2 too (16 bytes of its image). The end-device library has no link status."""
+    from test_tclk_check import make_vars
+    router = make_vars(DEVICE_TYPE="router", **ROUTER_BUILDS[build])
+    assert router["LNK_FLAGS"].count(LINK_STATUS_WRAP) == 1
+    ed = make_vars(DEVICE_TYPE="end_device", **ROUTER_BUILDS[build])
+    assert LINK_STATUS_WRAP not in ed["LNK_FLAGS"]
+
+
+# --- the router library and the linked image ---------------------------------------------------
+
+TC32_BIN = ROOT / "telink_tools" / "toolchain" / "tc32" / "bin"
+SDK = ROOT / "telink_tools" / "sdk"
+ROUTER_LIB = SDK / "zigbee" / "lib" / "tc32" / "libzb_router.a"
+ED_LIB = SDK / "zigbee" / "lib" / "tc32" / "libzb_ed.a"
+ELF = ROOT / "build" / "telink" / "tlc_switch.elf"
+TELINK_MAKEFILE = ROOT / "src" / "telink" / "Makefile"
+needs_tc32 = pytest.mark.skipif(not ((TC32_BIN / "tc32-elf-objdump").is_file() and
+                                     ROUTER_LIB.is_file() and ED_LIB.is_file()),
+                                reason="no tc32 toolchain or SDK at telink_tools")
+
+
+def tc32(tool: str, *args, cwd: Path | None = None) -> str:
+    return subprocess.run([str(TC32_BIN / f"tc32-elf-{tool}"), *map(str, args)], cwd=cwd,
+                          capture_output=True, text=True, check=True).stdout
+
+
+@pytest.fixture(scope="module")
+def router_lib(tmp_path_factory) -> dict[str, str]:
+    """objdump -dr of the router library's nwk.o, zdo_nwk_manager.o and zb_api.o."""
+    d = tmp_path_factory.mktemp("libzb_router")
+    objects = ("nwk.o", "zdo_nwk_manager.o", "zb_api.o")
+    tc32("ar", "x", ROUTER_LIB, *objects, cwd=d)
+    return {o: tc32("objdump", "-dr", d / o) for o in objects}
+
+
+def disassembly(dump: str, name: str) -> list[str]:
+    """The lines of function `name` in an objdump -d / -dr listing."""
+    m = re.search(r"^[0-9a-f]+ <" + re.escape(name) + r">:\n(.*?)(?:\n\n|\Z)", dump, re.M | re.S)
+    assert m, name
+    return m.group(1).splitlines()
+
+
+def calls(lines: list[str]) -> list[tuple[int, str]]:
+    """(offset, callee) of each call of an object's function: its R_TC32_CALL relocations (the
+    instruction's own target is not resolved yet)."""
+    return [(int(m[1], 16), m[2]) for line in lines
+            if (m := re.match(r"^\s+([0-9a-f]+): R_TC32_CALL\s+(\w+)$", line))]
+
+
+def linked_calls(lines: list[str]) -> list[str]:
+    """The callees of a linked function's tjl instructions."""
+    return [m[1] for line in lines
+            if (m := re.search(r"\ttjl\t[0-9a-f]+ <([\w.]+)(\+0x[0-9a-f]+)?>", line))]
+
+
+@needs_tc32
+def test_the_librarys_only_call_from_another_object_is_the_routers_start():
+    """ld --wrap reaches the calls from other objects alone: tl_zbNwkLinkStatusStart is nwk.o's,
+    and of the router library only zdo_nwk_manager.o calls it from outside; the end-device
+    library has no link status at all."""
+    rows = [line.split() for line in tc32("nm", "-A", ROUTER_LIB).splitlines()
+            if line.endswith(" tl_zbNwkLinkStatusStart")]
+    where = sorted((r[0].split(":")[1], r[-2]) for r in rows)
+    assert where == [("nwk.o", "T"), ("zdo_nwk_manager.o", "U")]
+    assert "tl_zbNwkLinkStatusStart" not in tc32("nm", "-A", ED_LIB)
+    # nor the SDK sources the build compiles (only the header declares it)
+    assert [str(f.relative_to(SDK)) for f in sorted((SDK / "zigbee").rglob("*.c"))
+            if "tl_zbNwkLinkStatusStart" in f.read_text(errors="replace")] == []
+
+
+@needs_tc32
+def test_the_start_sends_the_first_link_status_before_the_application_hears_of_it(router_lib):
+    """zdo_startup_complete, which the stack runs once the router has started (a start-up on a
+    network, a join after the network key, a rejoin): the device announce, then the link status
+    start (the library's only call of it there), then the application's start confirm
+    (zdoAppIndCbLst's first entry, bdb_zdoStartDevCnf, through a register call); a join's
+    commissioning SUCCESS comes after that."""
+    mgr = router_lib["zdo_nwk_manager.o"]
+    every = [c for c in calls(mgr.splitlines()) if c[1] == "tl_zbNwkLinkStatusStart"]
+    start = disassembly(mgr, "zdo_startup_complete")
+    mine = calls(start)
+    assert [c for c in mine if c[1] == "tl_zbNwkLinkStatusStart"] == every and len(every) == 1
+    names = [c[1] for c in mine]
+    assert names.index("zdo_device_announce_send") < names.index("tl_zbNwkLinkStatusStart")
+    at = every[0][0]
+    # the register call: a tjl to the function's own tail, which is `tjex r3`
+    own_call = re.compile(r"^\s+([0-9a-f]+):\t[0-9a-f ]+\ttjl\t([0-9a-f]+) <zdo_startup_complete\+")
+    own = [(int(m[1], 16), int(m[2], 16)) for line in start if (m := own_call.match(line))]
+    tails = {int(m[1], 16) for line in start if (m := re.match(r"^\s+([0-9a-f]+):\t0718 ", line))}
+    assert [o for o, target in own if target in tails and o > at], own
+    assert any(re.search(r"R_TC32_ABS32\s+zdoAppIndCbLst$", line) for line in start)
+
+
+@needs_tc32
+def test_the_link_status_start_sends_at_once_secured_by_the_flag_then(router_lib):
+    """tl_zbNwkLinkStatusStart sends first (then arms the period), and tl_zbNwkSendLinkStatus
+    reads byte 62 of ss_ib and its bit 3 (secureAllFresh) for each frame; the 15 s period's call of
+    the start is inside nwk.o (tl_zbNwkLinkStatusTimerEvtCb), which the wrap does not reach."""
+    nwk = router_lib["nwk.o"]
+    start = calls(disassembly(nwk, "tl_zbNwkLinkStatusStart"))
+    assert [c[1] for c in start] == ["tl_zbNwkSendLinkStatus"]
+    send = "\n".join(disassembly(nwk, "tl_zbNwkSendLinkStatus"))
+    assert re.search(r"R_TC32_ABS32\s+ss_ib$", send, re.M)
+    assert re.search(r"\ttmovs\t(r\d), #62\b.*\n.*\ttloadrb\t(r\d), \[r\d, \1\]\n"
+                     r".*\n.*\ttmovs\t(r\d), #8\n.*\ttnand\t\3, \2", send), "byte 62, bit 3"
+    period = calls(disassembly(nwk, "tl_zbNwkLinkStatusTimerEvtCb"))
+    assert [c[1] for c in period][-1] == "tl_zbNwkLinkStatusStart"
+
+
+@needs_tc32
+def test_the_start_runs_from_the_task_queue_after_the_start_up_check(router_lib):
+    """zdo_startup_complete is local to zdo_nwk_manager.o and never called: zdo_startDeviceCnf,
+    the end of every start, posts it as a task (tl_zbTaskPost), and the main loop runs the task
+    queue only after app_init() (src/telink/main.c), whose bdb_init() and the HAL's check after it
+    have run by then. So a start-up's first link status finds the flag as the start-up's check
+    left it, and a repair in the wrap is one of a join or rejoin (told as such)."""
+    rows = [line.split() for line in tc32("nm", "-A", ROUTER_LIB).splitlines()
+            if line.endswith(" zdo_startup_complete")]
+    assert [(r[0].split(":")[1], r[-2]) for r in rows] == [("zdo_nwk_manager.o", "t")]
+    mgr = router_lib["zdo_nwk_manager.o"]
+    assert re.findall(r"^\s+[0-9a-f]+: (R_TC32_\w+)\s+zdo_startup_complete$", mgr, re.M) == \
+        ["R_TC32_ABS32"]
+    cnf = disassembly(mgr, "zdo_startDeviceCnf")
+    assert [c[1] for c in calls(cnf)] == ["tl_zbTaskPost"]
+    assert any(re.search(r"R_TC32_ABS32\s+zdo_startup_complete$", line) for line in cnf)
+    main = (ROOT / "src" / "telink" / "main.c").read_text()
+    loop = main.index("while (1) {")
+    assert main.index("app_init();") < loop < main.index("tl_zbTaskProcedure();")
+
+
+INSN = re.compile(r"^\s+([0-9a-f]+):\t[0-9a-f ]+\t(\w+)\t([^;]*?)\s*"
+                  r"(?:;(?:[^(]*\(([0-9a-f]+) <.*|.*))?$")   # the comment of a pc-relative load
+
+
+def instructions(lines: list[str]) -> list[tuple[int, str, str, int | None]]:
+    """(offset, mnemonic, operands, the literal's offset of a pc-relative load) of each
+    instruction in an objdump -d listing."""
+    return [(int(m[1], 16), m[2], m[3], int(m[4], 16) if m[4] else None)
+            for line in lines if (m := INSN.match(line))]
+
+
+def literal(lines: list[str], at: int) -> str:
+    """The symbol of the R_TC32_ABS32 relocation at offset `at` of an object's function."""
+    got = [m[2] for line in lines
+           if (m := re.match(r"^\s+([0-9a-f]+): R_TC32_ABS32\s+(\S+)$", line)) and int(m[1], 16) == at]
+    assert len(got) == 1, hex(at)
+    return got[0]
+
+
+@needs_tc32
+def test_the_start_is_no_longer_factory_new_at_the_link_status(router_lib):
+    """Right before its call of the link status start, zdo_startup_complete clears bit 0 of
+    g_zbNwkCtx's byte 45 (nwk_ctx_t.is_factory_new), the bit zb_isDeviceFactoryNew() (zb_api.o)
+    reads: the wrap's repair is saved (zdo_ssInfoSaveToFlash), after the join of a factory-new
+    unit too (the bench's 0xA3)."""
+    start = disassembly(router_lib["zdo_nwk_manager.o"], "zdo_startup_complete")
+    at = next(o for o, f in calls(start) if f == "tl_zbNwkLinkStatusStart")
+    code = instructions(start)
+    before = [(op, args) for o, op, args, _ in code if o < at][-5:]
+    pos, val = before[0][1].split(", ")[0], before[1][1].split(", ")[0]
+    one = before[2][1].split(", ")[0]
+    assert before == [("tmovs", f"{pos}, #45"), ("tloadrb", f"{val}, [r4, {pos}]"),
+                      ("tmovs", f"{one}, #1"), ("tbclrs", f"{val}, {one}"),
+                      ("tstorerb", f"{val}, [r4, {pos}]")]
+    # r4: loaded once before it, from the literal of g_zbNwkCtx
+    r4 = [(op, lit) for o, op, args, lit in code
+          if o < at and args.startswith("r4,") and not op.startswith("tstore")]
+    assert len(r4) == 1 and r4[0][0] == "tloadr" and literal(start, r4[0][1]) == "g_zbNwkCtx"
+    fn = disassembly(router_lib["zb_api.o"], "zb_isDeviceFactoryNew")
+    code = instructions(fn)
+    got = [(op, args) for _, op, args, _ in code][:5]
+    pos, base = got[0][1].split(", ")[0], got[1][1].split(", ")[0]
+    assert got == [("tmovs", f"{pos}, #45"), ("tloadr", got[1][1]),
+                   ("tloadrb", f"r0, [{base}, {pos}]"), ("tshftls", "r0, r0, #31"),
+                   ("tshftrs", "r0, r0, #31")]                      # r0 = byte 45, bit 0
+    assert got[1][1].startswith(f"{base}, [pc, #") and literal(fn, code[1][3]) == "g_zbNwkCtx"
+
+
+def test_the_linked_image_wraps_the_start_and_not_the_period():
+    """The last router build of this tree (build/telink): zdo_startup_complete calls the wrap,
+    the wrap the check and then the stack's start, the period the stack's start itself. A router
+    image linked without the flag fails here, not skips: ld links it without an error
+    (--gc-sections drops the unreferenced __wrap_ function and leaves its __real_ call
+    dangling), so the flag in the Makefile's variables
+    (test_every_router_build_links_the_wrap_and_no_end_device) does not prove it. Skipped only
+    without an image that can tell: an end-device build (no link status), or one older than the
+    wrap's source or the Makefile (a stale build/telink)."""
+    if not ((TC32_BIN / "tc32-elf-objdump").is_file() and ELF.is_file()):
+        pytest.skip("no Telink build here")
+    if ELF.stat().st_mtime < max(NETWORK_C.stat().st_mtime, TELINK_MAKEFILE.stat().st_mtime):
+        pytest.skip("the Telink build here is older than the wrap's source or the Makefile")
+    symbols = {line.split()[-1]: line.split()[-2] for line in tc32("nm", ELF).splitlines()}
+    if symbols.get("tl_zbNwkLinkStatusStart") != "T":
+        pytest.skip("the Telink build here is not a router build (no link status)")
+    assert symbols.get("__wrap_tl_zbNwkLinkStatusStart") == "T"
+    assert "__real_tl_zbNwkLinkStatusStart" not in symbols      # resolved by the flag
+    dump = tc32("objdump", "-d", ELF)
+    start = linked_calls(disassembly(dump, "zdo_startup_complete"))
+    assert "__wrap_tl_zbNwkLinkStatusStart" in start and "tl_zbNwkLinkStatusStart" not in start
+    wrap = linked_calls(disassembly(dump, "__wrap_tl_zbNwkLinkStatusStart"))
+    assert wrap[-1] == "tl_zbNwkLinkStatusStart" and wrap.count("tl_zbNwkLinkStatusStart") == 1
+    assert "nwk_sec_check" in wrap or "zdo_ssInfoSaveToFlash" in wrap   # the check, inlined or not
+    period = linked_calls(disassembly(dump, "tl_zbNwkLinkStatusTimerEvtCb"))
+    assert period[-1] == "tl_zbNwkLinkStatusStart"
+    assert len(re.findall(r"\ttjl\t[0-9a-f]+ <__wrap_tl_zbNwkLinkStatusStart>", dump)) == 1
 
 
 # --- the stub's model of the stack ------------------------------------------------------------
@@ -438,8 +731,8 @@ def test_a_factory_new_start_up_takes_the_fresh_record():
 
 def test_the_leave_and_join_of_the_fault_repair_it_at_the_join():
     """The old path: the flag 0 in RAM, a leave that empties the NV but keeps RAM (no restart),
-    then a join whose commissioning save writes RAM's record: the join's check repairs it and
-    saves it again."""
+    then a join: the check before its first link status repairs it and saves it (the
+    commissioning save after writes it again), the SUCCESS's check finds nothing."""
     proc = stub()
     try:
         device = Device(proc)
@@ -482,9 +775,179 @@ def test_a_network_without_nwk_security_is_unsecured_and_left_alone():
         proc.stop()
 
 
+# --- the stub: the first link status of each start ---------------------------------------------
+
+def link_statuses(proc: StubProc) -> tuple[int, int]:
+    """The link statuses sent since the stub's start: all, unsecured."""
+    res = proc.exec("ssib")
+    assert res.ok, res
+    return int(res.payload["ls"]), int(res.payload["ls_unsecured"])
+
+
+def repairs_and_link_statuses(device: Device) -> list[tuple[str, str]]:
+    """The repairs (state told) and link statuses (secured or not) in order, since the events
+    were last cleared."""
+    return [(e.kind, e.payload["state"] if e.kind == "nwk_sec_repaired" else e.payload["secured"])
+            for e in device._events if e.kind in ("nwk_sec_repaired", "nwk_link_status")]
+
+
+def periodic_link_status(proc: StubProc) -> None:
+    assert proc.exec("link_status").ok
+
+
+@pytest.mark.parametrize("nv, state", [(None, SECURED), (JOINED, SECURED),
+                                       (FIELD, REPAIRED_AT_START), (FACTORY, REPAIRED_AT_START)],
+                         ids=["no_record", "good_record", "field_fault", "raw_factory"])
+def test_the_first_link_status_of_a_start_up_is_secured(nv, state):
+    """A start-up on a network: the check after bdb_init(), then the stack's start and its first
+    link status: secured, and a fault in NV is told as the start-up's repair (the check before the
+    link status finds the flag set). A factory-new start-up sends none."""
+    if nv is not None:
+        proc = stub()
+        ssib(proc, "nv", f"{nv:02X}")
+        proc.stop()
+    proc = stub()
+    try:
+        assert link_statuses(proc) == (1, 0)
+        assert ssib(proc)["state"] == state
+        periodic_link_status(proc)
+        assert link_statuses(proc) == (2, 0)
+    finally:
+        proc.stop()
+    proc = stub(joined=False)
+    try:
+        assert link_statuses(proc) == (0, 0)
+        assert not proc.exec("link_status").ok                 # off the network: none
+    finally:
+        proc.stop()
+
+
+def flag_set(proc: StubProc) -> bool:
+    """The "secure all" flag in RAM."""
+    return bool(ssib(proc)["ram"] & SEC_ALL)
+
+
+def lose_the_flag(proc: StubProc, device: Device, how: str) -> None:
+    """The flag lost, and the module off the network after it, but running (no restart)."""
+    if how == "debug_reset":                    # the bench's 0xA3: unsecured, a leave in place
+        device.write_zigbee_attr(1, BASIC, ATTR_NWK_SEC_TEST, TEST_RESET)
+        device.step_time(TEST_RESET_DELAY_MS)
+        device.status()
+    elif how == "field_fault_leave":            # the fault in RAM, then a leave (no restart)
+        ssib(proc, "ram", f"{FIELD:02X}")
+        assert proc.exec("zcl_leave").ok
+    else:                                       # lost while on the network, then the parent
+        device.write_zigbee_attr(1, BASIC, ATTR_NWK_SEC_TEST, TEST_RAM)
+        periodic_link_status(proc)              # the period has no check: unsecured
+        assert link_statuses(proc)[1] == 1
+        assert proc.exec("hold_polls 1").ok     # no steering of the app's: a rejoin can come
+        device.set_network(0)
+    assert not device.is_joined() and not flag_set(proc)
+    # the hook tells it at once; the fault set by hand is not checked before the join
+    assert ssib(proc)["state"] == (SECURED if how == "field_fault_leave" else UNSECURED)
+
+
+@pytest.mark.parametrize("config, dp_config", [(c, d) for _, c, d in BOARDS] + [(RELAY, "")],
+                         ids=[n for n, _, _ in BOARDS] + ["relay"])
+@pytest.mark.parametrize("how, join", [("debug_reset", "join"), ("field_fault_leave", "join"),
+                                       ("lost_on_the_network", "rejoin"),
+                                       ("lost_on_the_network", "join")])
+def test_the_first_link_status_after_a_join_or_rejoin_is_secured(config, dp_config, how, join):
+    """The bench's finding (debug hook 0xA3, a leave in place, a join permitted through the
+    coordinator): the stack sent the first link status after the join before the commissioning
+    SUCCESS repaired the flag. Now the check right before it repairs the flag and tells it as a
+    join's repair; the SUCCESS's check after it finds the flag set and keeps that. The same for
+    the fault left in RAM by a leave, and for a rejoin (and a join) after the flag was lost while
+    on the network: the period's link statuses before it went out unsecured, the start's does
+    not."""
+    proc = stub(config, dp_config or None)
+    try:
+        device = Device(proc)
+        lose_the_flag(proc, device, how)
+        _, unsecured = link_statuses(proc)
+        device.clear_events()
+        if join == "join":
+            device.set_network(2)                   # steering
+        device.set_network(1)
+        assert proc.exec("hold_polls 0").ok
+        assert repairs_and_link_statuses(device) == [("nwk_sec_repaired", str(REPAIRED_AT_JOIN)),
+                                                     ("nwk_link_status", "1")]
+        assert link_statuses(proc)[1] == unsecured  # none unsecured since
+        assert ssib(proc)["state"] == REPAIRED_AT_JOIN and flag_set(proc)
+        assert ssib(proc)["nv"] == ssib(proc)["ram"]   # saved
+        assert nwk_sec(device) == REPAIRED_AT_JOIN
+        periodic_link_status(proc)
+        assert repairs_and_link_statuses(device)[-1] == ("nwk_link_status", "1")
+    finally:
+        proc.stop()
+
+
+ED_STUB = "./build/stub/stub_end_device"
+
+
+def test_an_end_device_sends_no_link_status_and_repairs_at_the_success():
+    """The end-device library has no link status and an end-device build links no wrap
+    (test_every_router_build_links_the_wrap_and_no_end_device): the fault left in RAM by a leave
+    goes into the join's commissioning save, and the check of its SUCCESS alone repairs it (saved
+    again), told as a join's repair; a start-up's repair is the same as on a router. The
+    end-device stub has no link_status command."""
+    proc = stub(binary=ED_STUB)
+    try:
+        device = Device(proc)
+        assert link_statuses(proc) == (0, 0)
+        assert not proc.exec("link_status").ok
+        ssib(proc, "ram", f"{FIELD:02X}")
+        assert proc.exec("zcl_leave").ok
+        assert not device.is_joined() and not flag_set(proc)
+        device.clear_events()
+        device.set_network(2)
+        device.set_network(1)
+        assert repairs_and_link_statuses(device) == [("nwk_sec_repaired", str(REPAIRED_AT_JOIN))]
+        assert ssib(proc)["state"] == REPAIRED_AT_JOIN and flag_set(proc)
+        assert ssib(proc)["nv"] == ssib(proc)["ram"]
+        assert link_statuses(proc) == (0, 0)
+    finally:
+        proc.stop()
+    proc = stub(binary=ED_STUB)
+    ssib(proc, "nv", f"{FIELD:02X}")
+    proc.stop()
+    proc = stub(binary=ED_STUB)
+    try:
+        assert ssib(proc)["state"] == REPAIRED_AT_START and flag_set(proc)
+        assert link_statuses(proc) == (0, 0)
+    finally:
+        proc.stop()
+
+
+def test_a_rejoin_after_a_start_up_repair_keeps_it_told():
+    """A repair stays told until the next start-up: a rejoin (and a join) that find the flag set
+    keep REPAIRED_AT_START, with nothing repaired or sent unsecured."""
+    proc = stub()
+    ssib(proc, "nv", f"{FIELD:02X}")
+    proc.stop()
+    proc = stub()
+    try:
+        device = Device(proc)
+        assert ssib(proc)["state"] == REPAIRED_AT_START
+        device.clear_events()
+        assert proc.exec("hold_polls 1").ok
+        device.set_network(0)
+        device.set_network(1)
+        assert proc.exec("hold_polls 0").ok
+        device.set_network(0)
+        device.set_network(2)
+        device.set_network(1)
+        assert repairs_and_link_statuses(device) == [("nwk_link_status", "1")] * 2
+        assert ssib(proc)["state"] == REPAIRED_AT_START and link_statuses(proc) == (3, 0)
+    finally:
+        proc.stop()
+
+
 # --- the debug builds' test hook ---------------------------------------------------------------
 
 def test_hook_ram_clears_until_the_next_start_up():
+    """The period's link statuses go out unsecured until then (the bench's step 5); the start-up
+    after sends its first one secured."""
     proc = stub()
     try:
         device = Device(proc)
@@ -493,26 +956,37 @@ def test_hook_ram_clears_until_the_next_start_up():
         assert ssib(proc) == {"ram": FRESH & ~SEC_ALL, "nv": FRESH, "state": UNSECURED}
         assert nwk_sec(device) == UNSECURED
         assert int(device.read_zigbee_attr(1, BASIC, ATTR_NWK_SEC_TEST)) == 0
+        device.clear_events()
+        periodic_link_status(proc)
+        periodic_link_status(proc)
+        assert repairs_and_link_statuses(device) == [("nwk_link_status", "0")] * 2
+        assert ssib(proc)["state"] == UNSECURED
     finally:
         proc.stop()
     proc = stub()
     try:
         assert ssib(proc) == {"ram": FRESH, "nv": FRESH, "state": SECURED}
+        assert link_statuses(proc) == (1, 0)
     finally:
         proc.stop()
 
 
 def test_hook_nv_makes_the_fault_the_next_start_up_repairs():
+    """The period's link statuses unsecured (the bench's step 3), the next start-up's first one
+    secured after its repair."""
     proc = stub()
     try:
         device = Device(proc)
         device.write_zigbee_attr(1, BASIC, ATTR_NWK_SEC_TEST, TEST_NV)
         assert ssib(proc) == {"ram": FRESH & ~SEC_ALL, "nv": FRESH & ~SEC_ALL, "state": UNSECURED}
+        periodic_link_status(proc)
+        assert link_statuses(proc) == (2, 1)
     finally:
         proc.stop()
     proc = stub()
     try:
         assert ssib(proc) == {"ram": FRESH, "nv": FRESH, "state": REPAIRED_AT_START}
+        assert link_statuses(proc) == (1, 0)
     finally:
         proc.stop()
 

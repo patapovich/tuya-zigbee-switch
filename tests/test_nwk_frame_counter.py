@@ -9,8 +9,10 @@ The stack cannot run on the host, so this is a model test:
   over a store of the counter: `ModelStore`, a Python model of drv_nv.c, or, where the SDK is
   checked out (telink_tools/sdk), `SdkStore`: the SDK's own drv_nv.c, with the patch the image
   takes it with (src/telink/patch_sdk/proj/drivers/drv_nv.c.patch), and the floor function
-  cut out of zigbee_network.c, built for the host over a RAM flash. Both run the same
-  sequences; on the SDK's store the model must give the same counters and the same entries.
+  cut out of zigbee_network.c, built for the host over a RAM flash, once for each flash map
+  (SDK_MAPS: the 512 KB map's, and the 1 MB map's of the ZDMS16-2, FLASH_CAP_SIZE_1M). Both run
+  the same sequences; on the SDK's store the model must give the same counters and the same
+  entries.
 
 No counter may go back to a value already sent: the routers around drop such frames as
 replays (a router keeps the last counter it saw from each neighbour)."""
@@ -141,7 +143,11 @@ HARNESS = r"""
 #include <stdlib.h>
 #include "tl_common.h"
 
+#if FLASH_CAP_SIZE_1M
+static u8  flash[0x100000];     /* the 1 MB map: the counter's module at 0x88000..0x8A000 */
+#else
 static u8  flash[0x80000];      /* the 512 KB map: the counter's module at 0x3C000..0x3E000 */
+#endif
 static u32 n_writes, n_erases;
 
 void flash_write(u32 addr, u32 len, u8 *buf) {
@@ -171,7 +177,8 @@ u32 h_floor(u32 counter) {
     nwk_frame_counter_apply_floor();
     return ss_ib.outgoingFrameCounter;
 }
-const u8 *h_module(void) { return flash + 0x3C000; }
+u32 h_module_at(void) { return MODULE_SECT_START(NV_MODULE_NWK_FRAME_COUNT, 0); }
+const u8 *h_module(void) { return flash + h_module_at(); }
 u32 h_writes(void) { return n_writes; }
 u32 h_erases(void) { return n_erases; }
 """
@@ -205,11 +212,16 @@ int ev_buf_free(u8 *buf);
 """
 
 
-@pytest.fixture(scope="module")
-def sdk_lib(tmp_path_factory):
+# The SDK store's builds: the map's defines (src/telink/Makefile FLASH_MAP=1M: FLASH_CAP_SIZE_1M,
+# which drv_nv.h reads; sdk.mk compiles drv_nv.c with them) and where its counter's module is.
+SDK_MAPS = {"512k": ([], 0x3C000), "1m": (["-DFLASH_CAP_SIZE_1M=1", "-DNV_MAP_1M"], 0x88000)}
+
+
+def build_sdk_lib(tmp_path_factory, flash_map: str):
     if not DRV_NV_C.is_file():
         pytest.skip("no SDK checkout at telink_tools/sdk")
-    d = tmp_path_factory.mktemp("fc")
+    defs, module_at = SDK_MAPS[flash_map]
+    d = tmp_path_factory.mktemp("fc-" + flash_map)
     (d / "drivers").mkdir()
     # drv_nv.c as the image has it: the SDK's, its CRs dropped, the patch applied as sdk.mk does
     # (its "../tl_common.h": SHIM)
@@ -223,10 +235,10 @@ def sdk_lib(tmp_path_factory):
     (d / "harness.c").write_text(HARNESS.replace(
         "FLOOR_SOURCE", floor + "\n" + function_text(text, "nwk_frame_counter_apply_floor")))
     inc = ["-I", str(d), "-I", str(SDK.resolve())]
-    subprocess.run(["cc", "-O1", "-fPIC", "-w", *inc, "-c", str(d / "drivers" / "drv_nv.c"),
+    subprocess.run(["cc", "-O1", "-fPIC", "-w", *defs, *inc, "-c", str(d / "drivers" / "drv_nv.c"),
                     "-o", str(d / "drv_nv.o")], check=True)
-    subprocess.run(["cc", "-O1", "-fPIC", "-Wall", "-Werror", *inc, "-c", str(d / "harness.c"),
-                    "-o", str(d / "harness.o")], check=True)
+    subprocess.run(["cc", "-O1", "-fPIC", "-Wall", "-Werror", *defs, *inc, "-c",
+                    str(d / "harness.c"), "-o", str(d / "harness.o")], check=True)
     so = d / "fc.so"
     subprocess.run(["cc", "-shared", str(d / "drv_nv.o"), str(d / "harness.o"),
                     str(ROOT / "src" / "zigbee" / "crc32_nibble.c"), "-I", str(ROOT / "src"),
@@ -239,7 +251,21 @@ def sdk_lib(tmp_path_factory):
     lib.h_module.restype = ctypes.POINTER(ctypes.c_uint8 * 0x2000)
     lib.h_writes.restype = ctypes.c_uint32
     lib.h_erases.restype = ctypes.c_uint32
+    lib.h_module_at.restype = ctypes.c_uint32
+    assert lib.h_module_at() == module_at, hex(lib.h_module_at())
     return lib
+
+
+@pytest.fixture(scope="module")
+def sdk_lib(tmp_path_factory):
+    """The SDK's store on the 512 KB map (the TS110E and every board but the ZDMS16-2)."""
+    return build_sdk_lib(tmp_path_factory, "512k")
+
+
+@pytest.fixture(scope="module")
+def sdk_lib_1m(tmp_path_factory):
+    """The SDK's store on the 1 MB map (every ZDMS16-2 build)."""
+    return build_sdk_lib(tmp_path_factory, "1m")
 
 
 class SdkStore:
@@ -290,12 +316,15 @@ class SdkStore:
         return (self.module(), self.erases, self.writes)
 
 
-@pytest.fixture(params=["model", "sdk"])
+SDK_LIBS = {"sdk": "sdk_lib", "sdk-1m": "sdk_lib_1m"}
+
+
+@pytest.fixture(params=["model", *SDK_LIBS])
 def store(request):
-    """A blank store of the counter, per test, on either side."""
+    """A blank store of the counter, per test, on either side (the SDK's on either map)."""
     if request.param == "model":
         return ModelStore
-    lib = request.getfixturevalue("sdk_lib")
+    lib = request.getfixturevalue(SDK_LIBS[request.param])
     return lambda: SdkStore(lib)
 
 
@@ -505,7 +534,9 @@ def test_random_sequences_never_step_back(per_sector):
     assert old_back > 0                     # the old order did (documents the bug)
 
 
-def test_random_sequences_never_step_back_on_the_sdk_store(sdk_lib):
+@pytest.mark.parametrize("which", SDK_LIBS)
+def test_random_sequences_never_step_back_on_the_sdk_store(request, which):
+    sdk_lib = request.getfixturevalue(SDK_LIBS[which])
     rnd = random.Random(7)
     for start in STARTS:
         for _ in range(150):
@@ -514,12 +545,12 @@ def test_random_sequences_never_step_back_on_the_sdk_store(sdk_lib):
             assert not back, (start, ops, back)
 
 
-@pytest.mark.parametrize("per_sector", [3, 5, PER_SECTOR, "sdk"])
+@pytest.mark.parametrize("per_sector", [3, 5, PER_SECTOR, *SDK_LIBS])
 def test_an_update_from_the_old_order_never_steps_back(request, per_sector):
     """An OTA from a build with the floor before the load: the new order from what the old one
     left in flash. (Where the old one stepped back already, nothing can undo it.)"""
-    if per_sector == "sdk":
-        lib = request.getfixturevalue("sdk_lib")
+    if per_sector in SDK_LIBS:
+        lib = request.getfixturevalue(SDK_LIBS[per_sector])
         make = lambda: SdkStore(lib)                                 # noqa: E731
     else:
         make = lambda: ModelStore(per_sector)                        # noqa: E731
@@ -556,8 +587,10 @@ def test_above_the_floor_the_sdks_own_handling(store):
     assert old_more > 0
 
 
-def test_the_model_is_the_sdks_store(sdk_lib):
+@pytest.mark.parametrize("which", SDK_LIBS)
+def test_the_model_is_the_sdks_store(request, which):
     """The model's store against the SDK's own code, step by step, sector changes included."""
+    sdk_lib = request.getfixturevalue(SDK_LIBS[which])
     rnd = random.Random(11)
     for start in STARTS:
         for _ in range(20):

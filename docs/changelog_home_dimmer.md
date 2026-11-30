@@ -14,6 +14,34 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
 
 ## Next
 
+- The ZDMS16-2 build moves to the Telink SDK's 1 MB flash map: its slot is 256 KB (0x40000)
+  instead of 208 KB (0x34000). As long as every build also makes its `-from_tuya` file (capped at
+  0x37000, 220 KB) that is the build's limit: about 9 KB of room today (with the entries below
+  that only the 1 MB map has room for); the whole 46 KB once the conversion goes over to the
+  pinned transition's `-to1m-from_tuya` file. It reports a new OTA image type, 47123, for all
+  three ZDMS16-2 boards (one image; the alias boards' duplicate 47121 is gone). A one-way move
+  done with two OTA updates per module:
+  - the transition build (`-to1m.zigbee`, built once and kept: its index entries are pinned,
+    zigbee2mqtt/ota/pinned_router[-FORCE].json, and CI merges them after every run's builds). Its
+    header carries the 512 KB builds' type 47120 (and a `-to1m-47121` copy), so they take it.
+    At its first start-up, before the stack starts, it copies the 512 KB map's NV (network, keys,
+    bindings, scenes, reporting, every setting, the factory identity) entry by entry into the
+    1 MB map, moves the frame counter on by 1024, carries a pending factory reset, checks the
+    copy and then erases the old areas. A power cut at any step only means another attempt (an
+    append-only log at 0xFD800; after 8 failed attempts it keeps the settings without the network,
+    after 10 it starts empty). Basic 0xff60 (read only) tells the result. It leaves out the SWD
+    master and the carried bootloader (to fit the 512 KB map's limit): the SWD install and
+    `update_bootloader` wait for the next update; an armed job stays armed. As the 512 KB-map
+    builds, it also has no trust centre link key check, no Mgmt_Rtg_rsp, no downlink hint and no
+    remote hold like the wall switch and no remote double tap (below): the normal builds have them;
+  - then the normal builds (image type 47123), which a migrated module takes as usual.
+  A conversion from the stock firmware stays one update (`-from_tuya`, up to 0x37000), the SWD
+  install included. Basic 0xff60 flag 0x40: a normal 1 MB build started empty on a module whose
+  512 KB map NV is still there (the wrong image, e.g. through an `i47123` token); that NV is
+  left alone (the transition can still move it). Only for Zigbee modules with 1 MB of flash (every ZDMS16-2 seen so far): on
+  a 512 KB one the 1 MB map hangs at the start-up (SWS only). The `i<n>` config token no longer
+  changes the image type of a 1 MB map build. The TS110E and every other board stay on the
+  512 KB map: the move changes none of their images.
 - The NWK frame counter's floor (0x10000000, since 1.1.3-ab06b9a0) comes after the counter is
   loaded from flash (in `bdb_init()`). Before it ran on a counter not loaded yet and wrote
   0x10000000 at every start-up: two start-ups in a row off the network (a reset, then a power
@@ -37,11 +65,11 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
   the trust centre link key at this build's). So the record found on a unit (0x15) and a factory
   byte still in NV (0x35) both become 0x5D, as a join of this firmware leaves it.
   `nwk_command_security` (Basic 0xff5d, diagnostic, read at configure): unsecured, secured,
-  repaired_at_start, repaired_at_join (the last two until the next restart). A unit paired
-  before needs a Reconfigure once: it shows no value until then (the module reports the
-  attribute only for `tc_link_key_stale`, which this build does not have). Debug builds
-  (MCU_DUMP=1): Basic 0xff5e makes the fault on purpose for the bench (0xA1 RAM, 0xA2 RAM and
-  NV, 0xA3 RAM then a network reset).
+  repaired_at_start, repaired_at_join (the last two until the next restart). A unit paired before
+  needs a Reconfigure once: it shows no value until then (the module reports the attribute only
+  for `tc_link_key_stale`, which only the normal builds on the 1 MB map have, below). Debug
+  builds (MCU_DUMP=1): Basic 0xff5e makes the fault on purpose for the bench (0xA1 RAM, 0xA2 RAM
+  and NV, 0xA3 RAM then a network reset).
 - A network reset or the coordinator's remove restarts the module 1 s after its leave (the
   lamp stays as it is: the MCU drives it), and it steers no network until then, so the next
   join starts from a factory-new start-up, as the SDK's own router app does after a leave.
@@ -85,29 +113,32 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
     the restart after the leave took the network that had just removed it, came up joined on it
     and never steered, so only a programmer got the module out. Result 8 (stale) in 0xff55. The
     bench's wipe 0xA7 (0xA8 with the factory-reset flag) forces the next take.
-  - Debug builds of the ZDMS16-2 do not fit the OTA limit (MCU_DUMP=1: 215874 bytes, 2882
-    over): the bench checks of 0xff5e, the wipes 0xA7 / 0xA8 and the stale result on a ZDMS16-2
-    need a flash over SWD or a programmer, or are done on the TS110E, whose debug build fits
-    (13374 bytes left).
-- TS110E builds from this branch (not the ZDMS16-2: its image has no room left for it): joins
-  through a module that the trust centre no longer reads are told. After its own key exchange
-  the module's trust centre link key is unique, and the stack sends a joining child's Update
-  Device only encrypted with it; a trust centre that holds another key for the module (it gave
-  it a new one at a later join, a debug W4c take brought an older one back) drops it, never
-  sends the network key back, and no device joins through the module, without a word. Nothing
-  is sent to find out: after such an Update Device the module waits 2 s for the trust centre's
-  tunnel, and 3 in a row without one make `nwk_command_security` say `tc_link_key_stale`
-  (Basic 0xff5d value 4), reported to the Basic cluster's bindings. Only while joining is open
-  to the whole network (the coordinator's broadcast, Zigbee2MQTT's "permit join" for all, and
-  the module's permit of it still runs): a coordinator that does not allow joins itself drops
-  the Update Devices whatever the key, as with "permit join" via one device, and a removed
-  device's trust centre rejoins go on whether anything permits or not. A tunnel or a join of
-  its own ends it, a restart starts over (RAM only). If devices still cannot join through the
-  module, re-pair it. A TS110E paired before needs a Reconfigure once: the converter binds its
-  Basic cluster at configure, and without that bind the report never reaches Zigbee2MQTT.
-  Bench builds (`UPDDEV_PLAIN_COPY=1`, only with `MCU_DUMP=1`: make stops otherwise; off by
-  default, not tried on hardware) also send the Update Device with the network key alone, as
-  with a global key.
+  - Debug builds (MCU_DUMP=1) of the ZDMS16-2 fit with the 1 MB map (the first entry): its
+    debug transition about 8 KB below the 512 KB map's limit (0x34000), its debug normal build
+    well below its slot (0x40000; its `-from_tuya` file about 6 KB below 0x37000). So the
+    bench checks of 0xff5e, the wipes 0xA7 / 0xA8 and the stale result can be done on a ZDMS16-2
+    over OTA too. The TS110E's debug build fits as well (about 10 KB left).
+- TS110E builds from this branch and the ZDMS16-2's normal builds on the 1 MB map (not its
+  transition build: left out there for room on the 512 KB map): joins through a module that the
+  trust centre no longer reads are told. After its own key exchange the module's trust centre
+  link key is unique, and the stack sends a joining child's Update Device only encrypted with it;
+  a trust centre that holds another key for the module (it gave it a new one at a later join, a
+  debug W4c take brought an older one back) drops it, never sends the network key back, and no
+  device joins through the module, without a word. Nothing is sent to find out: after such an
+  Update Device the module waits 2 s for the trust centre's tunnel, and 3 in a row without one
+  make `nwk_command_security` say `tc_link_key_stale` (Basic 0xff5d value 4), reported to the
+  Basic cluster's bindings. Only while joining is open to the whole network (the coordinator's
+  broadcast, Zigbee2MQTT's "permit join" for all, and the module's permit of it still runs): a
+  coordinator that does not allow joins itself drops the Update Devices whatever the key, as with
+  "permit join" via one device, and a removed device's trust centre rejoins go on whether
+  anything permits or not. A tunnel or a join of its own ends it, a restart starts over (RAM
+  only). If devices still cannot join through the module, re-pair it. A TS110E paired before
+  needs a Reconfigure once: the converter binds its Basic cluster at configure, and without that
+  bind the report never reaches Zigbee2MQTT. A ZDMS16-2 has that bind from configure with Open
+  Dimmer or the SWD master (the SW token, on by default); with a stock MCU and neither, only a
+  read shows the value. Bench builds (`UPDDEV_PLAIN_COPY=1`, only with `MCU_DUMP=1`: make stops
+  otherwise; off by default, not tried on hardware) also send the Update Device with the network
+  key alone, as with a global key.
 - W4c (a conversion keeps the network): the take clears the SDK's factory-reset flag
   (`CFG_FACTORY_RST_CNT`, 0x79000 in the 512 KB map) when it is not blank. A factory firmware's
   OTA client can download the conversion image over it (the TS110E's stores the image at
@@ -166,9 +197,10 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
   - a Confirm Key from the trust centre counts only while pairing (SDK 4.0.x): one that came late
     or twice cleared the joined module's "authenticated" and "on a network" flags;
   - Mgmt_Rtg_req is answered from the routing table (SDK 4.0.x), so Zigbee2MQTT's network map
-    shows these routers' routes (it was "not supported"). Not in ZDMS16-2 builds: no room left
-    in its image (below the OTA limit), so the ZDMS16-2 still answers "not supported" and the
-    network map shows no routes from it; the TS110E and every other router answer it;
+    shows these routers' routes (it was "not supported"). The ZDMS16-2 answers it in its normal
+    builds on the 1 MB map; its transition build leaves it out (for room on the 512 KB map) and
+    answers "not supported", so the network map shows no routes from a unit on it; the TS110E
+    and every other router answer it;
   - stack exceptions: the SDK's sample apps restart on every one, the module went on after it.
     It now restarts on those that leave the stack broken (a task the full task queue dropped
     with its buffer freed, a buffer freed twice or outside its pool, a timer that could not be
@@ -212,6 +244,112 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
   flasher status during a job can still come after a newer one). On end-device builds each
   acknowledgement waits at the parent until the module polls for it. The SDK's zcl_reporting.c
   is taken with a patch for it (src/telink/patch_sdk/zigbee/zcl/zcl_reporting.c.patch).
+- The "secure all" check (above) also runs on routers right before the stack's first link
+  status after each start (a start-up on a network, a join, a rejoin): the stack sends that link
+  status before it tells the module of the join, so after a join of a module whose record had
+  lost the flag the first link status still went out unsecured (seen on the bench with the
+  debug builds' 0xA3), and only the next one, 15 s later, was secured. The check at the join's
+  end stays. End devices send no link status: their check is the one at the join's end, as
+  before. The link statuses every 15 s are sent inside the stack and not checked, so a flag lost
+  while on the network stays lost until the next start, as before.
+- The NWK frame counter's periodic save is the module's own (every Telink build): twice in a row
+  once the counter is 1008 above its last save, on a network with nothing under way. The stack
+  saved it only when the counter was exactly on a multiple of 1024 at the end of a main loop
+  pass; a pass that secures more than one frame (a frame of the module and a relayed one,
+  timers' frames) could step over it and skip the save of a whole block. The SDK's load takes a
+  save more than 1024 above the one before it for a bad write and goes back, so a restart (a
+  power cut, the end of an OTA, a config write) or a leave after such a skip could start below
+  counters already sent, and the neighbours dropped the module's frames as replays until it
+  caught up. Debug builds (MCU_DUMP=1): the W4c wipes (Basic 0xff58) save the counter twice,
+  empty the network NV and restart in one go, 500 ms after the write, as the stack's own leave
+  does; they emptied the NV at the write and restarted 500 ms later without a save, so the
+  start-up after went back to the last periodic save, below frames already sent. A restart due
+  before (another write's, a power cut) drops the wipe: its log record says whether it ran.
+- Downlink hint, every router build, the ZDMS16-2's normal builds on the 1 MB map too (not its
+  transition build: left out there for room on the 512 KB map): when an end device child's frames
+  go up through the module and nothing comes back, the module tells the coordinator once that its
+  route to the child is dead (a NWK Network Status, link failure 0x02, about the child, unicast to
+  the coordinator), and a Z-Stack coordinator drops that route and looks for a new one. Seen: a
+  router on the coordinator's route to a sleepy remote took every frame for it and dropped it
+  without a word, so the remote's downlink stayed dead and it gave the coordinator up. The
+  signals: the child sends a frame that asks for an APS ACK to the coordinator again and no frame
+  for the child came down through the module since the try before (the ACK was lost upstream), or
+  the child asks for the coordinator's address (it has given the coordinator up). Only for a live
+  child (the frame came from the child itself, MAC unicast to the module, and the neighbour table
+  says end device child, checked again just before the send). Bounds: per child the first at once,
+  then after 1, 2, 4 ... minutes up to one an hour while it goes on, also when only some of the
+  child's frames go unanswered (each hour without a signal takes one step back); at most 4 at once
+  for all children, then one every 10 min; never a broadcast. RAM only (132 bytes); a restart
+  starts over. Debug builds (MCU_DUMP=1): Basic 0xff62 makes the module a black hole for one
+  address, or sends one hint at once, for the bench ([debugging.md](contribute/debugging.md)).
+- TS110E: `start_boost_level` and `start_boost_fade` (lightingBallastCfg 0xff13 / 0xff14 of the
+  dimmer endpoints; the virtual MCU's DPs 182..185, NV item 73): the start boost from dark goes
+  to that share of the output from `min_level` to `max_level`, whatever the curve (1..100 %,
+  default 100: `max_level`, as before), and then fades down to the level in that time instead
+  of jumping there (0..1 s in steps of 0.05 s, default 0: at once, as before), so a lamp that
+  needs the kick no longer flashes full first. A hold from dark reports its minimum through the
+  boost and its fade; a lit hold that begins in the fade starts where the boost goes. A unit
+  paired before shows them after a Reconfigure (a build before them refuses the read). Not on
+  the ZDMS16-2: its boost is Open Dimmer's, which has no such setting yet.
+- A remote's hold like the wall switch's, in the normal builds on the 1 MB map:
+  `remote_hold_like_wall_switch` per channel (bit 0 of Level Control 0xff13, NV items 74..77; off
+  by default). On, a Move or Move with On/Off from the network (the hold of a remote or a switch
+  bound to the channel) goes the way the module picks, as Open Dimmer picks its wall switch
+  hold's: a Move with On/Off from off comes on at the minimum and goes up; at or near the minimum
+  (within 2 levels) up, at or near the maximum down; within 2 s of the end of the last such hold
+  the other way; else towards the far end (without Open Dimmer's learnt ways per level band).
+  Down it stops at the minimum and the light stays on, where ZCL's Move with On/Off turns it off.
+  The release (Stop) ends it and the rate is the sender's, as before. A Move without On/Off while
+  the light is off (ExecuteIfOff) is no hold: it moves the level the light comes on at, the
+  sender's way. A Move that comes again within 0.5 s of a hold's start, before its Stop (a switch
+  bound to the light and to a group of it sends each command twice), keeps that hold's way; a
+  later one is the next hold after a lost Stop and goes the other way. For a switch with one
+  button for both ways, whose holds only alternate up and down (this firmware's own switches do,
+  starting up): its hold no longer goes up first from a bright light, and a hold down no longer
+  turns the light off. Leave it off for a remote with separate up and down buttons: it needs the
+  sender's way. The module does it with any MCU. Zigbee2MQTT shows it with the Open Dimmer
+  settings (Open Dimmer 2.2 or later, or `open_dimmer_settings: show`), and configure reads it (a
+  unit configured before: after a Reconfigure); a build without it (on the 512 KB map, or the
+  transition) refuses the read and the write. A unit that comes through the transition has it
+  off: the transition copies the NV as it is, and no build before writes those items.
+- A remote's double tap to full, in the same builds: `remote_double_tap` per channel (bit 1 of the
+  same Level Control 0xff13, BITMAP8, and the same NV items 74..77; off by default: a Toggle acts
+  at once, as before). One attribute for both settings: the debug normal build's attribute table is
+  full (128 of 128). Zigbee2MQTT shows them as two settings; a write of one reads the attribute
+  first and keeps the other bit (no answer to that read: nothing written). On, for a Toggle from
+  the network (a switch that sends one per tap, such as this firmware's in the momentary mode with
+  `action_mode` toggle_simple, the default: at the release with `binded_mode` short_press or at the
+  press with press_start): a Toggle that would switch the light off waits 500 ms; a second Toggle
+  in that window takes the light to full (MoveToLevelWithOnOff 254 in 0.4 s, as the wall switch's
+  double tap goes there for its bound lights) and the off never happens; without one the off comes
+  at the window's end, as the Toggle would have done it. A Toggle that switches the light on acts
+  at once, and a second one within 500 ms takes it to full instead of off. After a double tap the
+  next Toggle starts again (a third tap is a first one). On, Off and the level commands are not
+  delayed; one of them in the window, any off of the light (the wall switch's, a countdown's, a
+  Move's at the bottom) or, with Open Dimmer, a wall switch gesture in the normal mode ends the
+  window and drops a waiting off (in the detached mode the gestures are left alone: they may be the
+  very Toggles of a binding to the light). Stop does not end it, and with the factory MCU a wall
+  switch hold does not either (only its off). An On or a level command also ends the window of a
+  Toggle's on, so a hub that adapts the light as it comes on (such as Adaptive Lighting) can turn a
+  double tap from off into an on, then an off 0.5 s after the second tap. 500 ms: Open Dimmer's own
+  tap gap is 400 ms, plus the radio's and the switch's timing. With it on, every Toggle that
+  switches the light off acts 0.5 s later, also a toggle from Home Assistant or Zigbee2MQTT. A
+  write drops any bit above the two; a stored value with one is no value of this build's: both off.
+- Zigbee2MQTT: `level_move_rate` (a switch's) says levels per second; it said steps per ms.
+- Docs: the conversion steps ([updating.md](updating.md#conversion), [ts110e.md](ts110e.md))
+  warn about Tuya's boot loader: a power cut during the copy it makes right after the transfer
+  of a conversion can make it write over the module's whole 1 MB flash, its identity,
+  calibration and keys too. Keep the power on until the module is back.
+- Tests only (no change in the image):
+  - `test_dimmer_follow.py`'s helper `setup()` is `set_follow()`: pytest 7 called a module's
+    `setup` as its nose-style module hook (12 errors in the release chain, whose runner has
+    pytest 7).
+  - `make tests PYTEST_ARGS="-n 4 --dist loadfile"` runs the suite with pytest-xdist: each
+    worker runs in a directory of its own under `.xdist/` (the stub's NV data and the build
+    paths are relative to it).
+  - A stub that a test left running is stopped after the test (stubs of module or session
+    fixtures are kept): they piled up to hundreds of processes in one full run and slowed the
+    rest of it down.
 
 ## 1.1.3-d903f5ea (2026-11-24), carries Open Dimmer 2.2.8
 

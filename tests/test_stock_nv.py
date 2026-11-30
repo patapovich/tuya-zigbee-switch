@@ -415,6 +415,27 @@ def test_debug_builds_take_it_again_after_a_wipe(debug):
     assert debug.h_boot().contents.result == TAKEN and debug.h_own_info()
 
 
+@pytest.mark.parametrize("kind", [0, 1, 2, 3])
+def test_the_wipe_runs_500_ms_on_and_saves_the_counter_first(debug, kind):
+    """The write only schedules it; 500 ms on, in one go: RAM's NWK frame counter saved (as the
+    stack's own leave does, twice: the load never goes back from it), the NV emptied, the
+    restart. The factory-new start-up after it takes the counter as saved
+    (tests/test_nwk_frame_counter_resets.py: with the SDK's NV driver)."""
+    factory_network(debug)
+    debug.h_own(0)
+    assert debug.h_boot().contents.result == TAKEN
+    debug.h_counter_set(0x10023456)
+    debug.h_wipe_write(kind)
+    assert debug.h_own_info() and debug.h_nv_resets() == 0 and debug.h_reboots() == 0
+    assert debug.h_counter_saves() == 0
+    debug.h_counter_set(0x10023459)                        # the write's answer and others since
+    assert debug.h_wipe_run() == 500
+    assert (debug.h_counter_saves(), debug.h_counter_saved()) == (2, 0x10023459)
+    assert debug.h_nv_resets() == 1 and debug.h_counter_saves_at_reset() == 2
+    assert not debug.h_own_info() and debug.h_reboots() == 1
+    assert debug.h_boot().contents.result == TAKEN       # and taken again, as before
+
+
 @pytest.mark.parametrize("how", ["steering", "start-up"])
 def test_debug_builds_refuse_a_copy_older_than_a_join_of_their_own(debug, how):
     """Joined under this firmware since the take (by steering, or found at a start-up on another

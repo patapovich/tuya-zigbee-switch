@@ -22,7 +22,7 @@ def cfg(device, ch: int = 2) -> list[int]:
     return [int(device.read_zigbee_attr(ch, SWITCH_CFG, a)) for a in (FOLLOW, FOLLOW_ON, FOLLOW_OFF)]
 
 
-def setup(device, follow: int = 1, on: int = 254, off: int = 0, ch: int = 2) -> None:
+def set_follow(device, follow: int = 1, on: int = 254, off: int = 0, ch: int = 2) -> None:
     device.write_zigbee_attr(ch, SWITCH_CFG, FOLLOW, follow)
     device.write_zigbee_attr(ch, SWITCH_CFG, FOLLOW_ON, on)
     device.write_zigbee_attr(ch, SWITCH_CFG, FOLLOW_OFF, off)
@@ -54,7 +54,7 @@ def test_the_defaults_follow_nothing(unit):
 
 def test_the_follower_goes_on_and_off_with_the_leaders_wall_switch(unit):
     proc, device = unit
-    setup(device)
+    set_follow(device)
     wall(proc, device, 1)
     assert (onoff(device, 2), level(device, 2)) == (1, 254)
     wall(proc, device, 0)
@@ -63,7 +63,7 @@ def test_the_follower_goes_on_and_off_with_the_leaders_wall_switch(unit):
 
 def test_the_follow_levels(unit):
     proc, device = unit
-    setup(device, on=200, off=40)
+    set_follow(device, on=200, off=40)
     wall(proc, device, 1)
     assert (onoff(device, 2), level(device, 2)) == (1, 200)
     wall(proc, device, 0)
@@ -76,7 +76,7 @@ def test_the_follow_levels(unit):
 
 def test_our_commands_and_a_querys_answer_are_not_followed(unit):
     proc, device = unit
-    setup(device)
+    set_follow(device)
     device.call_zigbee_cmd(1, ON_OFF, ON)
     settle(proc, device)
     ack_writes(proc, device)
@@ -95,7 +95,7 @@ def test_the_first_report_after_a_boot_is_not_followed():
     proc, device = start()
     try:
         device.set_network(1)
-        setup(device)
+        set_follow(device)
         mcu_report(proc, bool_dp(DP_ON_L2, 0))
         settle(proc, device)
         wall(proc, device, 1)                                   # L1's first report: on
@@ -108,7 +108,7 @@ def test_the_leaders_own_writes_go_out_before_the_followers(unit):
     """The leader's OnLevel at its wall switch on is written first (one frame in flight; a
     factory MCU answers a level write only after its fade)."""
     proc, device = unit
-    setup(device)
+    set_follow(device)
     device.write_zigbee_attr(1, 0x0008, 0x0011, 100)           # L1 OnLevel
     mcu_report(proc, bool_dp(DP_ON_L1, 1))
     pump(proc)
@@ -118,7 +118,7 @@ def test_the_leaders_own_writes_go_out_before_the_followers(unit):
 
 def test_the_followers_change_does_not_go_out_to_its_bindings(unit):
     proc, device = unit
-    setup(device)
+    set_follow(device)
     sent(device)
     wall(proc, device, 1)
     assert sent(device) == [(3, ON_OFF, ON, b"")]               # the leader's mirror only
@@ -127,12 +127,12 @@ def test_the_followers_change_does_not_go_out_to_its_bindings(unit):
 def test_the_settings_check_and_survive_a_restart():
     proc, device = start()
     try:
-        setup(device, follow=2, on=0, off=255)                 # itself, out of range: defaults
+        set_follow(device, follow=2, on=0, off=255)            # itself, out of range: defaults
         assert cfg(device) == [0, 254, 0]
-        setup(device, follow=9)
+        set_follow(device, follow=9)
         assert cfg(device)[0] == 0
-        setup(device, follow=1, on=120, off=30)
-        setup(device, follow=2, on=90, off=10, ch=1)
+        set_follow(device, follow=1, on=120, off=30)
+        set_follow(device, follow=2, on=90, off=10, ch=1)
         assert cfg(device) == [1, 120, 30]
     finally:
         proc.stop()
@@ -146,8 +146,8 @@ def test_the_settings_check_and_survive_a_restart():
 
 def test_two_channels_following_each_other_do_not_loop(unit):
     proc, device = unit
-    setup(device)                                               # L2 follows L1
-    setup(device, follow=2, ch=1)                              # and L1 follows L2
+    set_follow(device)                                          # L2 follows L1
+    set_follow(device, follow=2, ch=1)                         # and L1 follows L2
     wall(proc, device, 1)
     assert onoff(device, 2) == 1
     for _ in range(5):
@@ -161,7 +161,7 @@ def test_two_channels_following_each_other_do_not_loop(unit):
 def test_an_off_level_brings_an_off_follower_on(unit):
     """A night light: an off level above 0 also switches a follower on that was off."""
     proc, device = unit
-    setup(device, off=40)
+    set_follow(device, off=40)
     wall(proc, device, 1)
     device.call_zigbee_cmd(2, ON_OFF, OFF)                     # the hub switched the follower off
     settle(proc, device)
@@ -188,7 +188,7 @@ def test_an_unchanged_setting_is_not_written_again():
 def test_open_dimmer_wall_switch_and_countdown_end_are_followed():
     proc, device, mcu = od(0)
     try:
-        setup(device)
+        set_follow(device)
         od_wall(mcu, 1)
         assert mcu.ch[1]["on"] == 1                             # L2 on in the MCU too
         assert onoff(device, 2) == 1

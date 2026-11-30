@@ -3,6 +3,8 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from pathlib import Path
 import yaml
 
+from db_twins import is_built
+
 
 env = Environment(
     loader=FileSystemLoader("helper_scripts/templates"),
@@ -24,7 +26,8 @@ if __name__ == "__main__":
     db_str = Path(args.db_file).read_text()
     db = yaml.safe_load(db_str)
 
-    devices = db.items()
+    # build: a board built as another board (the same config_str, db_twins.py) has firmware
+    devices = [(name, {**device, "build": is_built(db, device)}) for name, device in db.items()]
 
     template = env.get_template("supported_devices.md.jinja")
     print(template.render(devices=devices))

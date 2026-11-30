@@ -12,6 +12,7 @@
 
 #include "stub/stub_app.h"
 #include "zigbee/consts.h"
+#include "zigbee/downlink_hint.h"
 #include "zigbee/nwk_sec.h"
 #include "zigbee/stock_nv.h"
 #include "zigbee/tclk_check.h"
@@ -76,8 +77,9 @@ static int cmd_status(int argc, char **argv) {
     (void)argc;
     (void)argv;
     stub_app_show_status();
-    io_res_ok("uptime_ms=%u joined=%d poll_rate_ms=%u", hal_millis(),
-              hal_zigbee_get_network_status(), hal_zigbee_get_poll_rate_ms());
+    io_res_ok("uptime_ms=%u joined=%d poll_rate_ms=%u image_type=%u", hal_millis(),
+              hal_zigbee_get_network_status(), hal_zigbee_get_poll_rate_ms(),
+              stub_ota_image_type());
     return 0;
 }
 
@@ -660,9 +662,10 @@ static int cmd_stock_nv_log(int argc, char **argv) {
 
 #endif
 
-/* ssib: the stack's security record, byte 62 (src/stub/hal/zigbee.c), and the HAL's state of the
- * module's own NWK commands (zigbee/nwk_sec.h); ssib ram|nv|both <hex>: set it, as a record
- * taken over as it was leaves it (NV: what the next start-up takes). */
+/* ssib: the stack's security record, byte 62 (src/stub/hal/zigbee.c), the HAL's state of the
+ * module's own NWK commands (zigbee/nwk_sec.h) and the link statuses sent since the stub's start
+ * (all, unsecured); ssib ram|nv|both <hex>: set it, as a record taken over as it was leaves it
+ * (NV: what the next start-up takes). */
 static int cmd_ssib(int argc, char **argv) {
     if (argc == 3) {
         char *        e   = NULL;
@@ -682,13 +685,35 @@ static int cmd_ssib(int argc, char **argv) {
     }
     int nv = stub_zigbee_ssib_nv();
 
+    unsigned ls = stub_zigbee_link_statuses(false), ls_unsecured = stub_zigbee_link_statuses(true);
+
     if (nv < 0) {
-        io_res_ok("ram=0x%02X nv=none state=%u", stub_zigbee_ssib_ram(), g_nwk_sec_state);
+        io_res_ok("ram=0x%02X nv=none state=%u ls=%u ls_unsecured=%u", stub_zigbee_ssib_ram(),
+                  g_nwk_sec_state, ls, ls_unsecured);
     } else {
-        io_res_ok("ram=0x%02X nv=0x%02X state=%u", stub_zigbee_ssib_ram(), nv, g_nwk_sec_state);
+        io_res_ok("ram=0x%02X nv=0x%02X state=%u ls=%u ls_unsecured=%u", stub_zigbee_ssib_ram(), nv,
+                  g_nwk_sec_state, ls, ls_unsecured);
     }
     return 0;
 }
+
+#ifndef END_DEVICE
+
+/* link_status: the stack's 15 s timer sends a link status (src/stub/hal/zigbee.c), with no check
+ * before it (the timer's call is inside the library, which the HAL's wrap does not reach). Not
+ * in the end-device stub: that library has none. */
+static int cmd_link_status(int argc, char **argv) {
+    (void)argv;
+    if (argc != 1 || hal_zigbee_get_network_status() != HAL_ZIGBEE_NETWORK_JOINED) {
+        io_res_err(argc != 1 ? "usage" : "not_joined");
+        return -1;
+    }
+    stub_zigbee_link_status();
+    io_res_ok("unsecured=%u", stub_zigbee_link_statuses(true));
+    return 0;
+}
+
+#endif
 
 /* tclk permit <network_wide> <s>: a Mgmt_Permit_Joining came, as the router's wrap tells the
  * trust centre link key check (zigbee/tclk_check.h): network_wide 1 for the coordinator's
@@ -733,6 +758,102 @@ static int cmd_tclk(int argc, char **argv) {
     }
     io_res_ok("state=%u", g_nwk_sec_state);
     return 0;
+}
+
+/* The downlink hint (zigbee/downlink_hint.h), as the Telink router builds have it:
+ * - dlhint frame <mac_src> <nwk_src> <nwk_dst> <nwk_seq> <data> <payload hex | ->: a NWK frame
+ *   reached the NWK layer, after its NWK security (the Telink wrap of the stack's decryption):
+ *   through the bench's black hole first, then the hint. mac_src as that wrap gives it (0xFFFF:
+ *   not MAC-unicast to this router). Prints dropped=0|1.
+ * - dlhint child <addr> <0|1>: an end device child joins or leaves the neighbour table.
+ * - dlhint no_buffer <n>: the next n sends find no buffer.
+ * - dlhint bench [<value>]: Basic 0xff62 of a debug build written (the stub has no such
+ *   attribute: its ZCL tables stay those of the boards' builds); prints its value. Debug stubs
+ *   (MCU_FLASHER_DUMP) only, as the black hole: a release stub takes every frame.
+ * Sends show as events nwk_status (nwk_status_no_buffer). */
+static int dlhint_number(const char *arg, unsigned long max, unsigned long *out) {
+    char *end = NULL;
+
+    *out = strtoul(arg, &end, 0);
+    return *arg != '\0' && !*end && *out <= max;
+}
+
+static int cmd_dlhint(int argc, char **argv) {
+    unsigned long v[5];
+
+    if (argc == 8 && strcmp(argv[1], "frame") == 0) {
+        static uint8_t        payload[127];
+        downlink_hint_frame_t f;
+        const char *          hex = argv[7];
+        size_t n = strcmp(hex, "-") == 0 ? 0 : strlen(hex);
+
+        if (!dlhint_number(argv[2], 0xFFFF, &v[0]) || !dlhint_number(argv[3], 0xFFFF, &v[1]) ||
+            !dlhint_number(argv[4], 0xFFFF, &v[2]) || !dlhint_number(argv[5], 0xFF, &v[3]) ||
+            !dlhint_number(argv[6], 1, &v[4]) || n % 2 || n / 2 > sizeof(payload)) {
+            io_res_err("usage");
+            return -1;
+        }
+        for (size_t i = 0; i < n / 2; i++) {
+            char  byte[3] = { hex[2 * i], hex[2 * i + 1], 0 };
+            char *end     = NULL;
+
+            payload[i] = (uint8_t)strtoul(byte, &end, 16);
+            if (*end) {
+                io_res_err("usage");
+                return -1;
+            }
+        }
+        f.mac_src = (uint16_t)v[0];
+        f.nwk_src = (uint16_t)v[1];
+        f.nwk_dst = (uint16_t)v[2];
+        f.nwk_seq = (uint8_t)v[3];
+        f.data    = (uint8_t)v[4];
+        f.aps     = payload;
+        f.aps_len = (uint8_t)(n / 2);
+#ifdef MCU_FLASHER_DUMP
+        if (downlink_hint_bench_drop(&f)) {
+            io_res_ok("dropped=1");
+            return 0;
+        }
+#endif
+        downlink_hint_nwk_frame(&f);
+        io_res_ok("dropped=0");
+        return 0;
+    }
+    if (argc == 4 && strcmp(argv[1], "child") == 0 && dlhint_number(argv[2], 0xFFFF, &v[0]) &&
+        dlhint_number(argv[3], 1, &v[1])) {
+        if (stub_downlink_hint_child((uint16_t)v[0], v[1] != 0) != 0) {
+            io_res_err("full");
+            return -1;
+        }
+        io_res_ok(NULL);
+        return 0;
+    }
+    if (argc == 3 && strcmp(argv[1], "no_buffer") == 0 &&
+        dlhint_number(argv[2], 0xFFFFFFFFul, &v[0])) {
+        stub_downlink_hint_no_buffer((uint32_t)v[0]);
+        io_res_ok(NULL);
+        return 0;
+    }
+#ifdef MCU_FLASHER_DUMP
+    if ((argc == 2 || argc == 3) && strcmp(argv[1], "bench") == 0) {
+        if (argc == 3) {
+            if (!dlhint_number(argv[2], 0xFFFFFFFFul, &v[0])) {
+                io_res_err("usage");
+                return -1;
+            }
+            g_downlink_hint_bench = (uint32_t)v[0];
+            downlink_hint_bench_on_write();
+        }
+        io_res_ok("bench=0x%08X", g_downlink_hint_bench);
+        return 0;
+    }
+#endif
+    fprintf(stderr, "Usage: dlhint frame <mac_src> <nwk_src> <nwk_dst> <nwk_seq> <data> "
+            "<payload hex | -> | dlhint child <addr> <0|1> | dlhint no_buffer <n> | "
+            "dlhint bench [<value>]\n");
+    io_res_err("usage");
+    return -1;
 }
 
 static int cmd_set_battery_voltage(int argc, char **argv) {
@@ -1095,7 +1216,11 @@ static const SimpleReplCommand kCmds[] = {
     { "stock_nv_log",        cmd_stock_nv_log        },
 #endif
     { "ssib",                cmd_ssib                },
+#ifndef END_DEVICE
+    { "link_status",         cmd_link_status         },
+#endif
     { "tclk",                cmd_tclk                },
+    { "dlhint",              cmd_dlhint              },
     { "set_battery_voltage", cmd_set_battery_voltage },
     { "swd_target",          cmd_swd_target          },
     { "swd_pin",             cmd_swd_pin             },

@@ -13,6 +13,9 @@
 
 #include "app.h"
 #include "hal/gpio.h"
+#ifdef NV_MAP_1M
+#include "hal/nv_map.h"
+#endif
 #include "hal/telink_zigbee_hal.h"
 #include "hal/timer.h"
 #include "hal/zigbee.h"
@@ -47,6 +50,13 @@ int real_main(startup_state_e state) {
     uint8_t isRetention = (state == SYSTEM_DEEP_RETENTION) ? 1 : 0;
 
     os_init(isRetention);
+#ifdef NV_MAP_1M
+    /* The 1 MB flash map (hal/nv_map.c): whether the NV is this firmware's, before anything
+     * reads it (app_init: the version check first), the stack and the watchdog not running. */
+    if (!isRetention) {
+        telink_nv_map_init();
+    }
+#endif
 
     irq_enable();
 

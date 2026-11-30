@@ -13,15 +13,59 @@ Steps; each can be run again, nothing is overwritten:
 1. the entries of the index files whose image is a raw link into this repo's bin/ (entries of
    other repos are left alone), each matched to its file in this checkout by name and sha512;
    with --bin-dir only those of one board's directory (every board names its files
-   tlc_switch-<build>[-from_tuya|-forced].zigbee: run once per board, each with its own
-   --tag-prefix);
+   tlc_switch-<build>[-to1m[-<type>]][-from_tuya|-forced].zigbee: run once per board, each with
+   its own --tag-prefix);
 2. one release per build, tag <prefix>-<build> at the commit the raw links pin (else --commit);
 3. the files the release lacks are uploaded, then every asset's size and sha256 digest is
    checked against the file (GitHub's digest, so the check downloads nothing and counts nothing);
 4. the url fields become the release download links (of the entries with the file's name and
    sha512 only: another board's file of the same name keeps its link);
 5. with --keep N, releases of this prefix older than the N newest that nobody downloaded are
-   deleted; their tags stay, so the commits (and old raw links) stay too.
+   deleted; their tags stay, so the commits (and old raw links) stay too. A release that an
+   entry of the index files or of the --pinned files links to is never deleted.
+
+Pinned entries (--pinned zigbee2mqtt/ota/pinned_router.json ...; make_z2m_ota_index.py) are
+images of an earlier build that stay in the index for good: the 1 MB flash map's transition
+build of the ZDMS16-2 (board.mk TRANSITION=1, -to1m files), which every unit still on the
+512 KB map must find. A build's run leaves them alone (they are not its images, and their files
+are no longer in the checkout) and keeps their release. The transition itself is published once
+(only with the owner's word), in a clone whose origin is the fork (board.mk counts the version's
+depth from origin/main, as CI does), on a local branch at the home-dimmer commit to freeze, never
+home-dimmer_build: py32-bump makes that branch again at every build (home-dimmer + the fork-ci
+commit), and a build of it is deeper than the next CI builds. A clean tree, a release build (no
+MCU_DUMP=1 or DEBUG=1: file names with -debug, never published), no FILE_VERSION given:
+
+1. the version: check-ota-versions (board.mk) wants it above every 512 KB build on a unit or in
+   the index (KNOWN_OTA_VERSIONS states the units'). If the depth does not put it there, bump
+   VERSION's minor in that commit (1.1.3 -> 1.2.0, decision 11 b of the 1 MB plan): it and every
+   later build are then above every 1.1.x build. Never an explicit FILE_VERSION: every later CI
+   build (its depth version, no FILE_VERSION) would be below it, and check-ota-versions would
+   fail them all; update-indexes refuses it. Push the commit to home-dimmer (the release is
+   tagged at it). If units run explicitly versioned 1 MB builds (47123 bench builds, above the
+   depth), the bump must come earlier, in the first commit that brings the 1 MB map to
+   home-dimmer: CI's check knows no such version (no KNOWN_OTA_VERSIONS, an emptied index), so
+   CI's normal builds would pass it and be older than those units' builds;
+2. build it and write its entries into the pinned files (update-indexes refuses each of the
+   above, and links at the commit: OTA_REPO):
+
+    BOARD=MODULE_AVATTO_ZDMS16_2 TRANSITION=1 KNOWN_OTA_VERSIONS="<versions on units> | none" \
+        OTA_REPO=<owner/repo> make board/build-firmware board/generate-ota-files board/update-indexes
+
+3. its release, with the pinned files as the index files (tag <prefix>-<build> at that commit,
+   its files uploaded from bin/ and checked; the links move there):
+
+    python3 helper_scripts/ota_release_assets.py --repo <owner/repo> --tag-prefix zdms16-2 \
+        --name "AVATTO ZDMS16-2" --bin-dir bin/router/MODULE_AVATTO_ZDMS16_2 \
+        --commit "$(git rev-parse HEAD)" \
+        zigbee2mqtt/ota/pinned_router.json zigbee2mqtt/ota/pinned_router-FORCE.json
+
+4. commit only the two pinned files, to home-dimmer (on top of that commit), and push. Pinned
+   files committed on home-dimmer_build would be gone at its next build. From then on every
+   build must be above the transition's file version (board.mk check-ota-versions reads them):
+   CI's next build is (home-dimmer one deeper, + fork-ci).
+
+The fork-ci commit (build.yml's build step of the build branch) must still cherry-pick onto
+home-dimmer's build.yml: build.yml keeps the pinned merge away from that step.
 """
 import argparse
 import hashlib
@@ -41,14 +85,30 @@ RAW = re.compile(
     r"^https://(?:github\.com/(?P<o1>[^/]+)/(?P<r1>[^/]+)/raw/"
     r"|raw\.githubusercontent\.com/(?P<o2>[^/]+)/(?P<r2>[^/]+)/)"
     r"(?P<ref>[0-9a-f]{40}|refs/heads/.+?)/(?P<path>bin/.+)$")
+# <name>-<build>[-to1m[-<image type>]][-from_tuya|-forced].zigbee (board.mk): kind "", "forced",
+# "from_tuya", "to1m", "to1m-forced", "to1m-from_tuya", "to1m-<type>", "to1m-<type>-forced"
 FILE = re.compile(r"^.+-(?P<build>[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{7,16})"
-                  r"(?:-(?P<kind>from_tuya|forced))?\.zigbee$")
+                  r"(?:-(?P<kind>(?:to1m(?:-[0-9]+)?(?:-forced|-from_tuya)?)|from_tuya|forced))?\.zigbee$")
 CARRIES = re.compile(r"own MCU firmware: version ([0-9]+\.[0-9]+\.[0-9]+)")
 KINDS = {
     None: "update from an earlier build of this firmware",
     "from_tuya": "conversion from the Tuya stock firmware",
     "forced": "the same firmware with OTA version 0xFFFFFFFF, for the force index",
 }
+FORCED_TEXT = ", with OTA version 0xFFFFFFFF, for the force index"
+RELEASE_LINK = re.compile(r"^https://github\.com/(?P<repo>[^/]+/[^/]+)/releases/download/(?P<tag>[^/]+)/")
+
+
+def kind_text(kind: str | None) -> str:
+    """What a file of this kind is for, in the release text."""
+    if kind is None or not kind.startswith("to1m"):
+        return KINDS[kind]
+    m = re.fullmatch(r"to1m(?:-(?P<type>[0-9]+))?(?:-(?P<what>forced|from_tuya))?", kind)
+    if m["what"] == "from_tuya":
+        return "conversion from the Tuya stock firmware to the transition build"
+    text = ("update from the 512 KB flash map builds"
+            + (f" of image type {m['type']}" if m["type"] else "") + " to the 1 MB map")
+    return text + (FORCED_TEXT if m["what"] == "forced" else "")
 
 
 def release_url(repo: str, tag: str, name: str) -> str:
@@ -73,16 +133,43 @@ def under(rel: str, bin_dir: str | None) -> bool:
     return bin_dir is None or rel.startswith(bin_dir.strip("/") + "/")
 
 
+def pinned_keys(pinned_files: list[Path]) -> tuple[set[tuple[str, str]], list[str]]:
+    """((fileName, sha512) of the pinned entries, their urls); a pinned file that does not
+    exist (nothing pinned yet) has none."""
+    keys, urls = set(), []
+    for f in pinned_files:
+        if not f.exists():
+            continue
+        for meta in json.loads(f.read_text() or "[]"):
+            keys.add((meta["fileName"], meta.get("sha512")))
+            urls.append(meta.get("url", ""))
+    return keys, urls
+
+
+def linked_tags(urls: list[str], repo: str) -> set[str]:
+    """The tags of this repo's releases that the links name."""
+    tags = set()
+    for url in urls:
+        m = RELEASE_LINK.match(url)
+        if m and m["repo"].lower() == repo.lower():
+            tags.add(m["tag"])
+    return tags
+
+
 def collect(index_files: list[Path], repo: str, root: Path, tag_prefix: str,
-            bin_dir: str | None = None) -> list[Entry]:
+            bin_dir: str | None = None,
+            leave: set[tuple[str, str]] = frozenset()) -> list[Entry]:
     """The entries to publish: raw links into this repo (into bin_dir only, when given), or
-    (run again) its release links of this prefix, their file looked for in bin_dir."""
+    (run again) its release links of this prefix, their file looked for in bin_dir. The entries
+    to leave (fileName, sha512: the pinned ones) are an earlier build's: left alone."""
     ours = f"https://github.com/{repo}/releases/download/{tag_prefix}-"
     where = bin_dir.strip("/") if bin_dir else "bin"
     entries = []
     for index in index_files:
         for meta in json.loads(index.read_text()):
             url, name = meta.get("url", ""), meta["fileName"]
+            if (name, meta.get("sha512")) in leave:
+                continue
             m = RAW.match(url)
             if m and repo_of(m).lower() == repo.lower():
                 if not under(m["path"], bin_dir):
@@ -108,7 +195,8 @@ def build_of(entries: list[Entry]) -> str:
     for e in entries:
         m = FILE.match(e.name)
         if not m:
-            raise SystemExit(f"{e.index}: {e.name} is not <name>-<build>[-from_tuya|-forced].zigbee")
+            raise SystemExit(f"{e.index}: {e.name} is not "
+                             "<name>-<build>[-to1m[-<type>]][-from_tuya|-forced].zigbee")
         builds.add(m["build"])
     if len(builds) != 1:
         raise SystemExit(f"the index files name more than one build: {sorted(builds)}")
@@ -134,12 +222,15 @@ def rewrite(text: str, urls: dict[tuple[str, str], str]) -> str:
     return out + "\n" if text.endswith("\n") else out
 
 
-def to_prune(releases: list[dict], tag_prefix: str, keep: int, current: str) -> list[str]:
-    """Tags of the releases to delete: beyond the `keep` newest of the prefix, never downloaded."""
+def to_prune(releases: list[dict], tag_prefix: str, keep: int, current: str,
+             spare: set[str] = frozenset()) -> list[str]:
+    """Tags of the releases to delete: beyond the `keep` newest of the prefix, never downloaded,
+    none that a link still names (spare: the pinned transition's, e.g.)."""
     mine = [r for r in releases if r["tag_name"].startswith(tag_prefix + "-") and not r.get("draft")]
     mine.sort(key=lambda r: r["created_at"], reverse=True)
     return [r["tag_name"] for r in mine[keep:]
-            if r["tag_name"] != current and sum(a["download_count"] for a in r["assets"]) == 0]
+            if r["tag_name"] != current and r["tag_name"] not in spare
+            and sum(a["download_count"] for a in r["assets"]) == 0]
 
 
 def notes(build: str, name: str, carries: str | None, files: list[str], changes: list[str],
@@ -147,16 +238,27 @@ def notes(build: str, name: str, carries: str | None, files: list[str], changes:
     what = f"Module firmware build {build} for the {name}"
     what += f", carrying Open Dimmer {carries} for its dimming MCU." if carries else "."
     out = [what, ""]
+    if is_transition(files):
+        out += ["The 1 MB flash map's transition build, kept for good: a module on a 512 KB map build",
+                "takes it as an update, moves its settings and network to the 1 MB map at its first",
+                "start-up, and takes the normal builds after it as a second update. Only for Zigbee",
+                "modules with 1 MB of flash (a 512 KB one would hang at its start-up).", ""]
     if index_url:
         out += ["Zigbee2MQTT downloads these files through the OTA index", f"<{index_url}>,",
                 "so there is no need to download them by hand.", ""]
     for f in sorted(files, key=lambda f: (FILE.match(f)["kind"] or "", f)):
-        out.append(f"- `{f}`: {KINDS[FILE.match(f)['kind']]}")
+        out.append(f"- `{f}`: {kind_text(FILE.match(f)['kind'])}")
     if changes:
         out += ["", "Changes in this build:", ""] + changes
     if links:
         out += [""] + [f"- {link}" for link in links]
     return "\n".join(out) + "\n"
+
+
+def is_transition(names: list[str]) -> bool:
+    """Every file is a transition file (-to1m...): the release of the transition build."""
+    kinds = [FILE.match(n)["kind"] or "" for n in names]
+    return bool(kinds) and all(k.startswith("to1m") for k in kinds)
 
 
 def changes_of(changelog: Path | None, build: str) -> list[str]:
@@ -268,11 +370,15 @@ def main(argv: list[str], gh: GitHub | None = None, root: Path = Path(".")) -> i
                     help="the MCU image the firmware carries, for the text (\"\": none, e.g. the TS110E)")
     ap.add_argument("--bin-dir", help="only the images of this board's directory, e.g. "
                                       "bin/router/MODULE_TUYA_TS110E_3MPWQZUU")
+    ap.add_argument("--pinned", action="append", default=[], type=Path,
+                    help="a pinned entry file (zigbee2mqtt/ota/pinned_router.json): its entries in "
+                         "the index files are left alone and their releases kept")
     ap.add_argument("--dry-run", action="store_true", help="change nothing, print the gh writes")
     args = ap.parse_args(argv)
     gh = gh or GitHub(args.repo, args.dry_run)
 
-    entries = collect(args.index_files, args.repo, root, args.tag_prefix, args.bin_dir)
+    kept, kept_urls = pinned_keys(args.pinned)
+    entries = collect(args.index_files, args.repo, root, args.tag_prefix, args.bin_dir, kept)
     if not entries:
         print("no image of this repo in the index files: nothing to publish")
         return 0
@@ -293,6 +399,8 @@ def main(argv: list[str], gh: GitHub | None = None, root: Path = Path(".")) -> i
     if release is None:
         carries = carries_of(root / args.carried_image if args.carried_image else None)
         title = f"{args.name} {build}" + (f" (Open Dimmer {carries})" if carries else "")
+        if is_transition([f.name for f in files]):
+            title += ", 1 MB flash map transition"
         body = notes(build, args.name, carries, [f.name for f in files],
                      changes_of(root / args.changelog, build), args.index_url, args.link)
         print(f"release {tag} at {target[:12]}: {', '.join(f.name for f in files)}")
@@ -328,7 +436,11 @@ def main(argv: list[str], gh: GitHub | None = None, root: Path = Path(".")) -> i
             print(f"{index}: links now point at release {tag}")
 
     if args.keep is not None:
-        for old in to_prune(gh.releases(), args.tag_prefix, args.keep, tag):
+        # every release a link of the index files or of the pinned files names stays
+        linked = kept_urls + [meta.get("url", "") for index in args.index_files
+                                for meta in json.loads(index.read_text())]
+        spare = linked_tags(linked, args.repo)
+        for old in to_prune(gh.releases(), args.tag_prefix, args.keep, tag, spare):
             print(f"release {old}: never downloaded, beyond the {args.keep} newest: deleted (tag kept)")
             gh.delete(old)
     return 0

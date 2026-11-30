@@ -10,6 +10,10 @@ __attribute__((noreturn)) void reset_all();
 void schedule_full_reset(uint16_t delay_ms);
 void schedule_reboot(uint16_t delay_ms);
 
+/* The restart of schedule_reboot(), at once (an HK dimmer saves its state first): for a caller
+ * that must send nothing more after its last step (the debug wipe, telink/hal/zigbee_network.c). */
+void reboot_handler(void *arg);
+
 /* A restart after the module's own leave (reset.c), in the builds where a restart of this module
  * leaves the lamp alone: the ZDMS16-2 (SECONDARY_MCU_IMAGE: its MCU drives the lamp) and the
  * TS110E (HK_DIMMER: the dimming MCU drives it, the virtual MCU's warm start sends what it has).

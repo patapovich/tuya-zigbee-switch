@@ -1,6 +1,23 @@
+"""Zigbee2MQTT OTA index entries (zigbee2mqtt/ota/index_*.json).
+
+    make_z2m_ota_index.py --db_file device_db.yaml --board B FILE INDEX
+        the entry of the OTA file FILE into INDEX, in place of an entry with the same key
+        (manufacturerName list, manufacturerCode, imageType);
+    make_z2m_ota_index.py --pinned PINNED INDEX
+        the pinned entries of PINNED (zigbee2mqtt/ota/pinned_<type>[-FORCE].json) into INDEX,
+        each unless INDEX has an entry that stands for it (merge_pinned below).
+
+Pinned entries are images kept in the index for good, while CI empties the index files at every
+run (tools.mk clean_z2m_index) and fills them from that run's builds: the 1 MB flash map's
+transition build of a flash_map 1M board (board.mk TRANSITION=1), built once and published,
+which every unit still on the 512 KB map must find. CI merges them after the builds (build.yml),
+so a build's own entry wins over a pinned one that stands for the same units (the normal build's
+from_tuya over the transition's); their links must name a release or a commit, never a branch.
+"""
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import yaml
 import subprocess
@@ -77,6 +94,82 @@ def make_ota_index_entry(file: Path, base_url: str, manufacturer_names: list[str
         res["manufacturerName"] = manufacturer_names
     return res
 
+# Links that stay: a release asset, or a raw file at a commit (not at a branch, which moves).
+PERMANENT_URL = re.compile(
+    r"^https://(?:github\.com/[^/]+/[^/]+/releases/download/[^/]+/"
+    r"|github\.com/[^/]+/[^/]+/raw/[0-9a-f]{40}/"
+    r"|raw\.githubusercontent\.com/[^/]+/[^/]+/[0-9a-f]{40}/)")
+PINNED_FIELDS = ("fileName", "fileVersion", "fileSize", "url", "imageType", "manufacturerCode",
+                 "sha512")
+
+
+def stands_for(a: dict, b: dict) -> bool:
+    """a and b offer an image to the same units: the same image type and manufacturer code, and
+    a manufacturer name in common (or neither names any)."""
+    if a.get("imageType") != b.get("imageType") or a.get("manufacturerCode") != b.get("manufacturerCode"):
+        return False
+    na, nb = set(a.get("manufacturerName") or []), set(b.get("manufacturerName") or [])
+    return bool(na & nb) or (not na and not nb)
+
+
+def pinned_problems(pinned: object) -> list[str]:
+    """What is wrong with the content of a pinned entry file (empty: nothing)."""
+    if not isinstance(pinned, list):
+        return ["not a list of index entries"]
+    out = []
+    for i, e in enumerate(pinned):
+        what = f"entry {i} ({e.get('fileName', '?') if isinstance(e, dict) else '?'})"
+        if not isinstance(e, dict):
+            out.append(f"{what}: not an object")
+            continue
+        missing = [f for f in PINNED_FIELDS if f not in e]
+        if missing:
+            out.append(f"{what}: no {', '.join(missing)}")
+            continue
+        if not PERMANENT_URL.match(e["url"]):
+            out.append(f"{what}: url {e['url']} names no release or commit (a branch link moves)")
+        elif e["url"].rsplit("/", 1)[1] != e["fileName"]:
+            out.append(f"{what}: url {e['url']} is not of {e['fileName']}")
+        for other in pinned[:i]:
+            if isinstance(other, dict) and stands_for(e, other):
+                out.append(f"{what}: stands for the same units as {other.get('fileName')}")
+    return out
+
+
+def merge_pinned(index_data: list[dict], pinned: list[dict]) -> tuple[list[dict], list[str], list[str]]:
+    """(the index with the pinned entries added, the names added, the names left out). A pinned
+    entry is left out when an entry of the index stands for it (stands_for): the build's own
+    one (its newer image wins), or the pinned entry itself, merged before (a run again adds
+    nothing)."""
+    out, added, kept_out = list(index_data), [], []
+    for p in pinned:
+        if any(stands_for(e, p) for e in index_data):
+            kept_out.append(p["fileName"])
+        else:
+            out.append(p)
+            added.append(p["fileName"])
+    return out, added, kept_out
+
+
+def merge_pinned_file(pinned_file: Path, index_file: Path) -> int:
+    if not pinned_file.exists():
+        print(f"{pinned_file}: none (no pinned entries)")
+        return 0
+    pinned = json.loads(pinned_file.read_text() or "[]")
+    problems = pinned_problems(pinned)
+    if problems:
+        for problem in problems:
+            print(f"ERROR: {pinned_file}: {problem}")
+        return 1
+    index_data = json.loads(index_file.read_text()) if index_file.exists() else []
+    merged, added, kept_out = merge_pinned(index_data, pinned)
+    if added:
+        index_file.write_text(json.dumps(merged, indent=2))
+    print(f"{index_file}: pinned entries added: {', '.join(added) or 'none'}"
+          + (f"; left out (the index has their units' entry): {', '.join(kept_out)}" if kept_out else ""))
+    return 0
+
+
 def get_raw_github_link():
     try:
         branch = subprocess.run(
@@ -124,9 +217,13 @@ if __name__ == "__main__":
         "--db_file", metavar="INPUT", type=str, help="File with device db"
     )
     parser.add_argument("--board", required=False, help="Used to select manufacturerName list to avoid flashing wrong devices")
-  
+    parser.add_argument("--pinned", action="store_true",
+                        help="INPUT is a pinned entry file: add its entries to the index (merge_pinned)")
 
     args = parser.parse_args()
+
+    if args.pinned:
+        exit(merge_pinned_file(Path(args.filename), Path(args.index_file)))
 
     db_str = Path(args.db_file).read_text()
     db = yaml.safe_load(db_str)

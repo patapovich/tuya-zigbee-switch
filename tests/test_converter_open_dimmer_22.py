@@ -1,10 +1,12 @@
 """The generated Z2M converter's Open Dimmer 2.2.0 exposes for the ZDMS16-2: per channel the
 countdown (genOnOff 0xff10), switch_mode (genOnOffSwitchCfg 0xff10), current_level_startup
 (genLevelCtrl startUpCurrentLevel), start_boost (lightingBallastCfg 0xff10), execute_if_off
-(genLevelCtrl options) and on_level_local (genLevelCtrl 0xff11); identify (both
-channels); the health report sensors (genBasic 0xff48). Shown only for an MCU identified as Open
-Dimmer 2.2 or later (or with open_dimmer_settings: show): a stock MCU's and an older Open
-Dimmer's exposes, reads and reporting stay as they were."""
+(genLevelCtrl options), on_level_local (genLevelCtrl 0xff11) and the module's
+remote_hold_like_wall_switch and remote_double_tap (genLevelCtrl 0xff13 bits 0 and 1,
+test_dimmer_remote_hold.py, test_dimmer_remote_tap.py); identify (both channels); the health
+report sensors (genBasic 0xff48). Shown only for an MCU identified as Open Dimmer 2.2 or later
+(or with open_dimmer_settings: show): a stock MCU's and an older Open Dimmer's exposes, reads and
+reporting stay as they were."""
 
 import json
 
@@ -13,6 +15,9 @@ from test_converter_own_mcu import CONFIGURE, ZDMS
 
 NEW_PER_CHANNEL = ["countdown", "switch_mode", "fast_press", "current_level_startup",
                    "start_boost", "execute_if_off", "on_level_local",
+                   # bound remotes like the wall switch (the module's, 1 MB map builds): the
+                   # remote hold and the remote double tap (genLevelCtrl 0xff13 bits 0 and 1)
+                   "remote_hold_like_wall_switch", "remote_double_tap",
                    # the wall switch's bindings (dimmer-only builds)
                    "bind_mode", "double_press_action", "triple_press_action",
                    # following another channel's wall switch (dimmer-only builds)
@@ -268,9 +273,10 @@ def test_configure_binds_basic_for_open_dimmer_and_reads_the_new_settings_of_2_2
                  ("genOnOff:65296", "genOnOffSwitchCfg:65296+65297+65301+65302",
                   "genLevelCtrl:startUpCurrentLevel+options+65297", "lightingBallastCfg:65296+65297+65298",
                   "genOnOffSwitchCfg:65298+65299+65300",        # the binding settings
-                  "genOnOffSwitchCfg:65303+65304+65305")]       # the follow settings
+                  "genOnOffSwitchCfg:65303+65304+65305",        # the follow settings
+                  "genLevelCtrl:65299")]                        # the remote hold (its own read)
     assert [r for r in own["dimmerReads"] if r in new_reads] == new_reads
-    assert len(own["dimmerReads"]) == 8 + 12 + 2
+    assert len(own["dimmerReads"]) == 8 + 14 + 2
     assert "1:genBasic" in out["2.1.14 own"]["binds"]     # any Open Dimmer: its version reports
     for v in ("1.0.7", "2.2.0"):                            # stock, not identified: no bind
         assert "1:genBasic" not in out[v]["binds"], v
