@@ -76,6 +76,38 @@ def test_the_transitions_from_tuya_is_the_conversion_when_the_build_has_none():
     assert merged == without + PINNED and len(added) == 3
 
 
+def test_the_untested_names_entries_leave_the_pinned_merge_as_it_was():
+    """A board with untested names (device_db untested: the fjms2pi9 ZDMS16-2 names, the
+    ZDMS16-1) has a from_tuya entry of their own (make_z2m_ota_index.py from_tuya_entries). The
+    tested names' entry still stands for the pinned transition's from_tuya; an untested names'
+    entry does not (other units), so without the tested one the pinned conversion comes back."""
+    untested = [{**entry("n-from_tuya.zigbee", 54179, 0xFFFFFFFF,
+                         names=["_TZE204_fjms2pi9", "_TZE284_fjms2pi9"]),
+                 "minFileVersion": 74, "maxFileVersion": 78, "releaseNotes": "UNTESTED"},
+                {**entry("m-from_tuya.zigbee", 54179, 0xFFFFFFFF, names=["_TZE284_nqqylykc"]),
+                 "minFileVersion": 74, "maxFileVersion": 78, "releaseNotes": "UNTESTED"}]
+    merged, added, left = idx.merge_pinned(NORMAL + untested, PINNED)
+    assert merged == NORMAL + untested + PINNED[:2] and left == ["t-to1m-from_tuya.zigbee"]
+    without = [e for e in NORMAL if e["imageType"] != 54179] + untested
+    merged, added, left = idx.merge_pinned(without, PINNED)
+    assert merged == without + PINNED and left == []
+
+
+def test_the_pinned_files_offer_nothing_to_an_untested_name():
+    """The transition files are a ZDMS16-2 image for units on its 512 KB-map builds: no pinned
+    entry names an untested board's stock name (no such unit runs this firmware; its
+    conversion is the normal build's from_tuya entry, with the warning and the version bounds)."""
+    db = yaml.safe_load((ROOT / "device_db.yaml").read_text())
+    untested = {b["stock_manufacturer_name"] for b in db.values() if b.get("untested")}
+    assert len(untested) == 8
+    for name in ("pinned_router.json", "pinned_router-FORCE.json"):
+        f = ROOT / "zigbee2mqtt" / "ota" / name
+        if not f.exists():
+            continue
+        for e in json.loads(f.read_text() or "[]"):
+            assert not untested & set(e.get("manufacturerName") or []), e["fileName"]
+
+
 def test_a_run_again_adds_nothing():
     once, _, _ = idx.merge_pinned(NORMAL, PINNED)
     twice, added, left = idx.merge_pinned(once, PINNED)
