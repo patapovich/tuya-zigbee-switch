@@ -114,6 +114,34 @@ What to know before you start:
 - A module that runs the **stock firmware** is converted with one update, as before
   ([Conversion](#conversion)).
 - The **TS110E** dimmer module keeps its layout: one update, as always.
+- **Open Dimmer 2.2.8 needs the dimming MCU's bootloader v3.** A module whose MCU was installed
+  with a build before 1.1.3-d903f5ea has v2 and keeps its Open Dimmer version until the
+  `update_bootloader` job has run (after the second update, over the two wires):
+  [Open Dimmer, Updates](https://github.com/patapovich/open-dimmer/blob/main/docs/INSTALL.md#updates).
+
+What was tested before 1.2.0 went out, and what was not:
+
+- **Both updates from the public builds** 1.1.3-d903f5ea and 1.1.3-d983b68a, from either
+  firmware slot, on a bench module through the public index: the module kept its network
+  address (no new join), its bindings, a scene, its reporting and its settings.
+- **An interrupted move:** on a bench module, a reset at seven different steps of the copy (a
+  debug build of the transition) and one during the clean-up after it. Each time the next
+  start-up finished the move and nothing was lost. A power cut and a failed write at every step
+  are covered by the host tests (a model of the flash), not on a module.
+- **The downlink hint's fault tests** ([debugging](./contribute/debugging.md)) on the current
+  build, steps 1 and 2.
+- **A conversion from the stock firmware** on the new layout: on one bench module to which Tuya's
+  firmware had been written back by wire. The conversion, the first start-up and the take-over
+  of the stock firmware's network worked. That module's stock firmware ran on an old network
+  record, so its trust centre link key was out of date: the key of a live stock pairing carried
+  over has only been seen on builds before 1.2.0.
+- **The dimming MCU's install over the two wires** on 1.2.0: on a read-protected MCU with a
+  stand-in for the factory firmware (a factory MCU cannot be copied), and the bootloader update
+  from v2 to v3 with the public build's own v2 and Open Dimmer 2.2.6.
+- **A sleepy remote joining through** a module on 1.2.0.
+- **Not tested:** the boards and names marked untested or experimental (no unit of them has been
+  converted), and a module with 512 KB of flash (none has been seen: the new layout does not
+  start on one).
 
 # OTA index
 

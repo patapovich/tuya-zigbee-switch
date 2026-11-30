@@ -76,8 +76,10 @@ of E during a step unless the step says so: a failed read makes the host look fo
    that asks for an APS ACK (a read of E right after it woke up: its answer asks for one).
    Expect E's first APS retry 2 s later, at once P's status about E and the coordinator's route
    request, and the ACK of E's second retry delivered. With 3 ACKs dropped (`0x45030000 + E`) E
-   gives the coordinator up: at its next press it asks for the coordinator's address, and P
-   sends a hint then (if a minute has passed since the first: P's gap for E). With every frame dropped for 15 min (`0x0FFF0000 + E`) and E kept busy:
+   may give the coordinator up: at its next press it then asks for the coordinator's address, and
+   P sends a hint (if a minute has passed since the first: P's gap for E). Not every remote does:
+   an IKEA STYRBAR on its firmware 2.4.16 went on with plain commands in two runs, and the hint
+   at its first retry was enough. With every frame dropped for 15 min (`0x0FFF0000 + E`) and E kept busy:
    P's hints at most 0, 60, 180, 420 and 900 s after the first. A day without a drop: no hint.
 3. **A real upstream black hole.** Put R where the coordinator's frames for E go through it and
    E is not its child (check the next hops first), then on R write `0x0FFF0000 + E`. Expect E's
