@@ -655,7 +655,9 @@ def stub(config: str = RELAY, dp_config: str | None = None, joined: bool = True,
 
 BOARDS = [(n, board(n)["config_str"], dp_config_of(board(n)))
           for n in ("MODULE_AVATTO_ZDMS16_2", "MODULE_AVATTO_ZDMS16_2_TZE204",
-                    "MODULE_AVATTO_ZDMS16_2_O9GYSZW2", "MODULE_TUYA_TS110E_3MPWQZUU")]
+                    "MODULE_AVATTO_ZDMS16_2_O9GYSZW2", "MODULE_TUYA_TS110E_3MPWQZUU",
+                    # the untested boards: the 1-channel config, and a fjms2pi9 name
+                    "MODULE_AVATTO_ZDMS16_1", "MODULE_AVATTO_ZDMS16_2_FJMS2PI9")]
 
 
 @pytest.mark.parametrize("config, dp_config", [(c, d) for _, c, d in BOARDS] + [(RELAY, "")],

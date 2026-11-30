@@ -217,12 +217,13 @@ def test_ts110e_entities_are_as_deployed():
 
 
 # The ZDMS16-1 (DM1): the ZDMS16-2's extends for one channel named dimmer (the generator's
-# name for a single dimmer). The stock ZDMS16-1 definition names no endpoint, so Home
-# Assistant's entity ids change at the conversion (light.<name> -> light.<name>_dimmer).
+# name for a single dimmer), without the follow setting (no other channel's wall switch to
+# follow). The stock ZDMS16-1 definition names no endpoint, so Home Assistant's entity ids
+# change at the conversion (light.<name> -> light.<name>_dimmer).
 ZDMS16_1_EXTENDS = [
     e.replace("l1=1, l2=2", "dimmer=1").replace("(l1, l2)", "(dimmer)").replace("l1", "dimmer")
     for e in ZDMS16_2_EXTENDS
-    if "l2" not in e or "l1, l2" in e or "l1=1, l2=2" in e
+    if ("l2" not in e or "l1, l2" in e or "l1=1, l2=2" in e) and "dimmerFollow" not in e
 ]
 
 
@@ -233,7 +234,8 @@ def zdms16_1_definitions() -> list[str]:
 def test_zdms16_1_entities_are_one_channel_of_the_zdms16_2():
     blocks = zdms16_1_definitions()
     assert len(blocks) == 6
-    assert len(ZDMS16_1_EXTENDS) == len(ZDMS16_2_EXTENDS) - 27   # 27 entries per channel
+    # 30 entries per channel, and the one channel's follow setting
+    assert len(ZDMS16_1_EXTENDS) == len(ZDMS16_2_EXTENDS) - 31
     assert not any("l1" in e or "l2" in e for e in ZDMS16_1_EXTENDS)
     for block in blocks:
         assert [summary(e) for e in extend_entries(block)] == ZDMS16_1_EXTENDS

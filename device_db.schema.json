@@ -183,7 +183,7 @@
           "items": {"type": "integer"},
           "minItems": 1,
           "uniqueItems": true,
-          "description": "flash_map 1M boards: the image types of the board's earlier 512 KB-map builds, the header types of the transition files (board.mk TRANSITION=1), the first one -to1m, every other -to1m-<type>"
+          "description": "flash_map 1M boards: the image types of the board's earlier 512 KB-map builds, the header types of the transition files (board.mk TRANSITION=1), the first one -to1m, every other -to1m-<type>. Left out for a board on the 1 MB map from its first build (no transition build)"
         },
         "untested": {
           "type": "boolean",

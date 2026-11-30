@@ -13,17 +13,29 @@
 #include "zigbee/hk_dimmer.h"
 #endif
 
-/* The 1 MB flash map's image type (device_db: the ZDMS16-2 boards, flash_map 1M) goes with that
- * map, both ways: the OTA client takes only files of its own type, so a 512 KB-map image of this
- * type would be taken by units on the 1 MB map (and come up without their NV), and a 1 MB-map
- * image of another type by units still on the 512 KB map (without the move of their NV). */
-#define IMAGE_TYPE_FLASH_MAP_1M    47123
-#if defined(FLASH_CAP_SIZE_1M) && FLASH_CAP_SIZE_1M
-#if IMAGE_TYPE != IMAGE_TYPE_FLASH_MAP_1M
-#error "a 1 MB flash map build (FLASH_CAP_SIZE_1M) has image type 47123 (device_db)"
+/* The 1 MB flash map's image types (device_db flash_map 1M) go with that map, both ways: the OTA
+ * client takes only files of its own type, so a 512 KB-map image of such a type would be taken
+ * by units on the 1 MB map (and come up without their NV), and a 1 MB-map image of another type
+ * by units still on the 512 KB map (without the move of their NV). 47123: the ZDMS16-2 boards,
+ * whose 512 KB-map builds had other types (the transition). 47131..47138: the ZDMS16-1 boards
+ * and the fjms2pi9 ZDMS16-2 names, on the 1 MB map from their first build (no unit ever ran a
+ * 512 KB-map build of these types). */
+#define IMAGE_TYPE_FLASH_MAP_1M          47123
+#define IMAGE_TYPE_FLASH_MAP_1M_FIRST    47131
+#define IMAGE_TYPE_FLASH_MAP_1M_LAST     47138
+#if IMAGE_TYPE == IMAGE_TYPE_FLASH_MAP_1M
+#define IMAGE_TYPE_IS_FLASH_MAP_1M       1
+#elif IMAGE_TYPE >= IMAGE_TYPE_FLASH_MAP_1M_FIRST && IMAGE_TYPE <= IMAGE_TYPE_FLASH_MAP_1M_LAST
+#define IMAGE_TYPE_IS_FLASH_MAP_1M       1
+#else
+#define IMAGE_TYPE_IS_FLASH_MAP_1M       0
 #endif
-#elif IMAGE_TYPE == IMAGE_TYPE_FLASH_MAP_1M
-#error "image type 47123 is the 1 MB flash map's: build it with FLASH_MAP=1M (device_db)"
+#if defined(FLASH_CAP_SIZE_1M) && FLASH_CAP_SIZE_1M
+#if !IMAGE_TYPE_IS_FLASH_MAP_1M
+#error "a 1 MB flash map build (FLASH_CAP_SIZE_1M): image type 47123 or 47131..47138 (device_db)"
+#endif
+#elif IMAGE_TYPE_IS_FLASH_MAP_1M
+#error "image types 47123 and 47131..47138 are the 1 MB flash map's: FLASH_MAP=1M (device_db)"
 #endif
 
 // Forward declarations

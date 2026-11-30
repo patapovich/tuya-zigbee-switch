@@ -536,6 +536,10 @@ MODULE_AVATTO_ZDMS16_1:
   stock_manufacturer_id: 4417
   stock_image_type: 54179
   firmware_image_type: 47131
+  # The SDK's 1 MB flash map from the first build on (src/telink/Makefile FLASH_MAP): no unit
+  # runs this firmware on a ZDMS16-1, so there is no 512 KB-map build to move from and no
+  # transition type. A stock module takes the build's -from_tuya file (at most 0x37000).
+  flash_map: 1M
   # No unit converted: the -from_tuya entry warns and is offered only to a stock
   # file version 74..78 (TL_common_link 1.0.10..1.0.14, the versions converted on
   # ZDMS16-2 units).
@@ -585,14 +589,20 @@ MODULE_AVATTO_ZDMS16_1_2CYB66XL:
   old_zb_models: null
   stock_manufacturer_id: 4417
   stock_image_type: 54179
+  # One image for the six ZDMS16-1 boards (the same config_str), built as
+  # MODULE_AVATTO_ZDMS16_1 (image type 47131): its OTA index entries list this board's stock
+  # name too (make_z2m_ota_index.py) and the converters keep this board
+  # (helper_scripts/db_twins.py). The type below is this board's own number in device_db; no
+  # image carries it.
   firmware_image_type: 47132
+  flash_map: 1M
   # No unit converted: the -from_tuya entry warns and is offered only to a stock
   # file version 74..78 (TL_common_link 1.0.10..1.0.14, the versions converted on
   # ZDMS16-2 units).
   untested: true
   stock_min_file_version: 74
   stock_max_file_version: 78
-  build: yes
+  build: no
   status: in_progress
   info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
@@ -635,14 +645,20 @@ MODULE_AVATTO_ZDMS16_1_5CUOCQTY:
   old_zb_models: null
   stock_manufacturer_id: 4417
   stock_image_type: 54179
+  # One image for the six ZDMS16-1 boards (the same config_str), built as
+  # MODULE_AVATTO_ZDMS16_1 (image type 47131): its OTA index entries list this board's stock
+  # name too (make_z2m_ota_index.py) and the converters keep this board
+  # (helper_scripts/db_twins.py). The type below is this board's own number in device_db; no
+  # image carries it.
   firmware_image_type: 47133
+  flash_map: 1M
   # No unit converted: the -from_tuya entry warns and is offered only to a stock
   # file version 74..78 (TL_common_link 1.0.10..1.0.14, the versions converted on
   # ZDMS16-2 units).
   untested: true
   stock_min_file_version: 74
   stock_max_file_version: 78
-  build: yes
+  build: no
   status: in_progress
   info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
@@ -685,14 +701,20 @@ MODULE_AVATTO_ZDMS16_1_HUU3TD85:
   old_zb_models: null
   stock_manufacturer_id: 4417
   stock_image_type: 54179
+  # One image for the six ZDMS16-1 boards (the same config_str), built as
+  # MODULE_AVATTO_ZDMS16_1 (image type 47131): its OTA index entries list this board's stock
+  # name too (make_z2m_ota_index.py) and the converters keep this board
+  # (helper_scripts/db_twins.py). The type below is this board's own number in device_db; no
+  # image carries it.
   firmware_image_type: 47134
+  flash_map: 1M
   # No unit converted: the -from_tuya entry warns and is offered only to a stock
   # file version 74..78 (TL_common_link 1.0.10..1.0.14, the versions converted on
   # ZDMS16-2 units).
   untested: true
   stock_min_file_version: 74
   stock_max_file_version: 78
-  build: yes
+  build: no
   status: in_progress
   info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
@@ -735,14 +757,20 @@ MODULE_AVATTO_ZDMS16_1_TZE204:
   old_zb_models: null
   stock_manufacturer_id: 4417
   stock_image_type: 54179
+  # One image for the six ZDMS16-1 boards (the same config_str), built as
+  # MODULE_AVATTO_ZDMS16_1 (image type 47131): its OTA index entries list this board's stock
+  # name too (make_z2m_ota_index.py) and the converters keep this board
+  # (helper_scripts/db_twins.py). The type below is this board's own number in device_db; no
+  # image carries it.
   firmware_image_type: 47135
+  flash_map: 1M
   # No unit converted: the -from_tuya entry warns and is offered only to a stock
   # file version 74..78 (TL_common_link 1.0.10..1.0.14, the versions converted on
   # ZDMS16-2 units).
   untested: true
   stock_min_file_version: 74
   stock_max_file_version: 78
-  build: yes
+  build: no
   status: in_progress
   info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
@@ -785,14 +813,20 @@ MODULE_AVATTO_ZDMS16_1_TZE284_HUU3TD85:
   old_zb_models: null
   stock_manufacturer_id: 4417
   stock_image_type: 54179
+  # One image for the six ZDMS16-1 boards (the same config_str), built as
+  # MODULE_AVATTO_ZDMS16_1 (image type 47131): its OTA index entries list this board's stock
+  # name too (make_z2m_ota_index.py) and the converters keep this board
+  # (helper_scripts/db_twins.py). The type below is this board's own number in device_db; no
+  # image carries it.
   firmware_image_type: 47136
+  flash_map: 1M
   # No unit converted: the -from_tuya entry warns and is offered only to a stock
   # file version 74..78 (TL_common_link 1.0.10..1.0.14, the versions converted on
   # ZDMS16-2 units).
   untested: true
   stock_min_file_version: 74
   stock_max_file_version: 78
-  build: yes
+  build: no
   status: in_progress
   info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
@@ -1030,14 +1064,20 @@ MODULE_AVATTO_ZDMS16_2_FJMS2PI9:
   old_zb_models: null
   stock_manufacturer_id: 4417
   stock_image_type: 54179
+  # The ZDMS16-2 image, built as MODULE_AVATTO_ZDMS16_2 (image type 47123, the 1 MB flash
+  # map): its OTA index entries list this board's stock name too (make_z2m_ota_index.py) and
+  # the converters keep this board (helper_scripts/db_twins.py). The type below is this
+  # board's own number in device_db; no image carries it. No transition types: no unit of
+  # this name runs a 512 KB-map build.
   firmware_image_type: 47137
+  flash_map: 1M
   # No unit converted: the -from_tuya entry warns and is offered only to a stock
   # file version 74..78 (TL_common_link 1.0.10..1.0.14, the versions converted on
   # ZDMS16-2 units).
   untested: true
   stock_min_file_version: 74
   stock_max_file_version: 78
-  build: yes
+  build: no
   status: in_progress
   info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same board and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first). Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
@@ -1091,14 +1131,20 @@ MODULE_AVATTO_ZDMS16_2_TZE284_FJMS2PI9:
   old_zb_models: null
   stock_manufacturer_id: 4417
   stock_image_type: 54179
+  # The ZDMS16-2 image, built as MODULE_AVATTO_ZDMS16_2 (image type 47123, the 1 MB flash
+  # map): its OTA index entries list this board's stock name too (make_z2m_ota_index.py) and
+  # the converters keep this board (helper_scripts/db_twins.py). The type below is this
+  # board's own number in device_db; no image carries it. No transition types: no unit of
+  # this name runs a 512 KB-map build.
   firmware_image_type: 47138
+  flash_map: 1M
   # No unit converted: the -from_tuya entry warns and is offered only to a stock
   # file version 74..78 (TL_common_link 1.0.10..1.0.14, the versions converted on
   # ZDMS16-2 units).
   untested: true
   stock_min_file_version: 74
   stock_max_file_version: 78
-  build: yes
+  build: no
   status: in_progress
   info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same board and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first). Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387

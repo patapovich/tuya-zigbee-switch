@@ -390,8 +390,11 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
   [open-dimmer docs/other-boards.md](https://github.com/patapovich/open-dimmer/blob/main/docs/other-boards.md).
   - **AVATTO ZDMS16-1** (1 channel): `_TZE284_nqqylykc`, `_TZE204_nqqylykc`, `_TZE204_5cuocqty`,
     `_TZE204_huu3td85`, `_TZE284_huu3td85`, `_TZE204_2cyb66xl`. One image for all
-    (`MODULE_AVATTO_ZDMS16_1`: `DM1`, model `TS0601-ZDMS16-1`, image type 47131), with Open
-    Dimmer carried as on the ZDMS16-2 and the channel 1 settings. The converter's stock
+    (`MODULE_AVATTO_ZDMS16_1`: `DM1`, model `TS0601-ZDMS16-1`, image type 47131; the other five
+    boards are its aliases, `build: no`), with Open Dimmer carried as on the ZDMS16-2 and the
+    channel 1 settings. On the 1 MB flash map from its first build, with everything the
+    ZDMS16-2's 1 MB builds have: no unit runs a 512 KB-map build, so there is no transition
+    build, and a stock module takes the build's `-from_tuya` file. The converter's stock
     ZDMS16-1 definition gets OTA for these names only, and the OTA index offers them the
     conversion. Not `_TZE204_tgdnh7pw` (a US wall dimmer with buttons that zigbee-herdsman-converters
     lists as a ZDMS16-1) and not `_TZE28C1000000_*` (another Tuya stack).
@@ -402,8 +405,10 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
     Home Assistant: the stock definition names no endpoint, the converted one names it `dimmer`,
     so expect new entity ids (with `_dimmer`).
   - **AVATTO ZDMS16-2** `_TZE204_fjms2pi9` and `_TZE284_fjms2pi9`: boards of their own with the
-    ZDMS16-2 config (the same image as the other ZDMS16-2 names).
-  - Untested boards (device_db `untested: true`, image types 47131..47138) get the conversion in
+    ZDMS16-2 config: aliases (`build: no`) of the ZDMS16-2's image (type 47123, the 1 MB map),
+    which a stock module takes as that build's `-from_tuya` file. No transition files for them.
+  - Untested boards (device_db `untested: true`; their own type numbers 47131..47138, of which
+    an image carries only that of the board it is built as, 47131) get the conversion in
     an OTA index entry of their own: the warning as release notes (Zigbee2MQTT 2.8 or newer shows
     it in the update dialog; older versions only log it, Home Assistant never shows it), and
     `minFileVersion` / `maxFileVersion` from `stock_min_file_version` / `stock_max_file_version`
@@ -417,11 +422,17 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
   switch's endpoint 2. The last dimmer endpoint is endpoint 1 there, which the stock module has
   too. Other boards keep the check on the last dimmer endpoint (2 on the ZDMS16-2).
 - CI builds the ZDMS16-1 image next to the ZDMS16-2's, and one release carries both. Every
-  board's build names its files alike, so a release with the images of more than one board names
-  each asset `<board>-<file name>` (e.g.
-  `MODULE_AVATTO_ZDMS16_1-tlc_switch-1.1.3-<id>-from_tuya.zigbee`); the index entries point at
-  their own board's asset (matched by sha512). The release text lists the files per board. A
-  `--board-label` of a board without images stops the publish (a build that missed a board).
+  board's build names its files alike, so a release with the images of more than one board (a
+  `--bin-dir` per board; without them such a run is refused, as before) names each asset
+  `<board>-<file name>` (e.g. `MODULE_AVATTO_ZDMS16_1-tlc_switch-1.2.0-<id>-from_tuya.zigbee`);
+  the index entries point at their own board's asset (matched by sha512). The release text lists
+  the files per board. A `--board-label` of a board without images stops the publish (a build
+  that missed a board). The TS110E keeps its own release, and the pinned transition entries are
+  left alone as before.
+- The 1 MB flash map's image types are now 47123 and 47131..47138 (the compile-time check of
+  `src/telink/hal/zigbee_ota.c`): a build of one of them without `FLASH_MAP=1M`, or a 1 MB-map
+  build of another type, does not compile. A `flash_map: 1M` board may have no
+  `transition_image_types` (a board on the 1 MB map from its first build).
 
 ## 1.1.3-d903f5ea (2026-11-24), carries Open Dimmer 2.2.8
 

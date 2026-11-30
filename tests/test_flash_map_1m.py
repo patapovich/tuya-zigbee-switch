@@ -4,10 +4,15 @@
   flash_map 1M; the two aliases build: no; the 47121 duplicate is gone; the transition types
   (47120, 47121) are no board's type; an image type goes with one flash map. The converters, the
   ZHA quirk and the supported devices list keep the aliases (helper_scripts/db_twins.py).
+  The untested sibling boards (six ZDMS16-1 names, two fjms2pi9 ZDMS16-2 names) are on the 1 MB
+  map from their first build: no transition types, their own type numbers 47131..47138, one
+  build per image (MODULE_AVATTO_ZDMS16_1; the fjms2pi9 names take the ZDMS16-2's image), the
+  other names build: no.
 - src/telink/Makefile: FLASH_MAP=1M -> -DFLASH_CAP_SIZE_1M=1 -DNV_MAP_1M; TRANSITION=1 (1M only)
   -> -DNVMIG_FROM_512K -DNO_MCU_FLASHER; wrong values stop make; the OTA file kinds and their
   checks (ota-checks); each kind's size limit (ota-max-size).
-- src/telink/hal/zigbee_ota.c: image type 47123 <=> the 1 MB map, at compile time.
+- src/telink/hal/zigbee_ota.c: the 1 MB map's image types (47123, 47131..47138) <=> the 1 MB
+  map, at compile time.
 - board.mk: the files of a 1M board, of its TRANSITION=1 build (-to1m, one per transition type)
   and of a 512 KB board; build-firmware and every OTA file get the same variant variables
   (OTA_LINK_VARS); the transition files' entries go into the pinned files (zigbee2mqtt/ota/
@@ -39,6 +44,12 @@ ZDMS16_2 = ["MODULE_AVATTO_ZDMS16_2", "MODULE_AVATTO_ZDMS16_2_TZE204",
             "MODULE_AVATTO_ZDMS16_2_O9GYSZW2"]
 TS110E = "MODULE_TUYA_TS110E_3MPWQZUU"
 TYPE_1M = 47123
+# The untested sibling boards: on the 1 MB map from their first build (no transition types).
+ZDMS16_1 = ["MODULE_AVATTO_ZDMS16_1", "MODULE_AVATTO_ZDMS16_1_2CYB66XL",
+            "MODULE_AVATTO_ZDMS16_1_5CUOCQTY", "MODULE_AVATTO_ZDMS16_1_HUU3TD85",
+            "MODULE_AVATTO_ZDMS16_1_TZE204", "MODULE_AVATTO_ZDMS16_1_TZE284_HUU3TD85"]
+FJMS2PI9 = ["MODULE_AVATTO_ZDMS16_2_FJMS2PI9", "MODULE_AVATTO_ZDMS16_2_TZE284_FJMS2PI9"]
+SIBLING_TYPES = list(range(47131, 47139))
 TRANSITION_TYPES = [47120, 47121]
 VARIANT_VARS = ("SECONDARY_MCU_IMAGE", "DIMMER_ONLY", "HK_DIMMER", "FLASH_MAP", "TRANSITION")
 
@@ -64,9 +75,29 @@ def test_flash_map_values():
     for name, b in DB.items():
         assert flash_map(b) in ("512K", "1M"), name
         if flash_map(b) == "1M":
-            assert b["mcu_family"] == "Telink" and b["transition_image_types"], name
+            assert b["mcu_family"] == "Telink", name
+            # the transition types: the boards with 512 KB-map builds on units (the ZDMS16-2);
+            # none for a board on the 1 MB map from its first build
+            assert bool(b.get("transition_image_types")) == (name in ZDMS16_2), name
         else:
             assert "transition_image_types" not in b, name
+
+
+def test_the_sibling_boards_start_on_the_1m_map():
+    """The ZDMS16-1 names and the fjms2pi9 ZDMS16-2 names: flash_map 1M, no transition types
+    (no unit runs a 512 KB-map build of theirs: a stock module takes the -from_tuya file), each
+    its own type number in 47131..47138, and one build per image: MODULE_AVATTO_ZDMS16_1 for the
+    six ZDMS16-1 names, MODULE_AVATTO_ZDMS16_2 (47123) for the fjms2pi9 names."""
+    boards = [DB[n] for n in ZDMS16_1 + FJMS2PI9]
+    assert [b["firmware_image_type"] for b in boards] == SIBLING_TYPES
+    for b in boards:
+        assert b["flash_map"] == "1M" and "transition_image_types" not in b
+        assert b["untested"] is True
+    assert [bool(DB[n]["build"]) for n in ZDMS16_1] == [True] + [False] * 5
+    assert {DB[n]["config_str"] for n in ZDMS16_1} == {DB[ZDMS16_1[0]]["config_str"]}
+    assert [bool(DB[n]["build"]) for n in FJMS2PI9] == [False, False]
+    assert {DB[n]["config_str"] for n in FJMS2PI9} == {DB[ZDMS16_2[0]]["config_str"]}
+    assert DB[ZDMS16_1[0]]["config_str"] != DB[ZDMS16_2[0]]["config_str"]
 
 
 def test_an_image_type_goes_with_one_flash_map():
@@ -79,14 +110,31 @@ def test_an_image_type_goes_with_one_flash_map():
 
 def test_a_1m_type_is_one_image():
     """Boards of a 1 MB-map type share their config_str and transition types: one image, one
-    index entry. (Upstream's 512 KB boards share some types across configs; not these.)"""
+    index entry. (Upstream's 512 KB boards share some types across configs; not these.) A type
+    that no board builds is the number of an alias board (build: no): no image carries it."""
     types_1m = {b["firmware_image_type"] for b in DB.values() if flash_map(b) == "1M"}
-    assert types_1m == {TYPE_1M}
+    assert types_1m == {TYPE_1M, *SIBLING_TYPES}
     for t in types_1m:
         boards = [b for b in DB.values() if b["firmware_image_type"] == t]
         assert len({b["config_str"] for b in boards}) == 1
-        assert len({tuple(b["transition_image_types"]) for b in boards}) == 1
+        assert len({tuple(b.get("transition_image_types", [])) for b in boards}) == 1
+        assert sum(bool(b["build"]) for b in boards) <= 1
+    assert {t for t in types_1m if any(b["build"] for b in DB.values() if b["firmware_image_type"] == t)} \
+        == {TYPE_1M, SIBLING_TYPES[0]}
+
+
+def test_a_1m_image_is_built_once():
+    """Every config_str of the 1 MB-map boards is built as one board (CI's board loop builds an
+    image once; the other boards of the config are its aliases, db_twins.py), and no 512 KB-map
+    board has such a config: the image would be offered to its stock name too
+    (make_z2m_ota_index.py goes by the config_str)."""
+    configs = {b["config_str"] for b in DB.values() if flash_map(b) == "1M"}
+    assert len(configs) == 2
+    for config in configs:
+        boards = [b for b in DB.values() if b["config_str"] == config]
+        assert all(flash_map(b) == "1M" for b in boards)
         assert sum(bool(b["build"]) for b in boards) == 1
+        assert all(is_built(DB, b) for b in boards)
 
 
 def test_the_transition_types_are_no_boards_type():
@@ -95,21 +143,28 @@ def test_the_transition_types_are_no_boards_type():
     types = {b["firmware_image_type"] for b in DB.values()}
     for name, b in DB.items():
         if flash_map(b) == "1M":
-            assert not set(b["transition_image_types"]) & types, name
+            assert not set(b.get("transition_image_types", [])) & types, name
     assert 47121 not in types      # the alias boards' duplicate
 
 
-def test_the_compile_time_type_is_device_dbs():
+def test_the_compile_time_types_are_device_dbs():
     text = (TELINK_DIR / "hal" / "zigbee_ota.c").read_text()
-    assert int(re.search(r"^#define IMAGE_TYPE_FLASH_MAP_1M\s+(\d+)$", text, re.M).group(1)) \
-        == TYPE_1M
+
+    def define(name: str) -> int:
+        return int(re.search(rf"^#define {name}\s+(\d+)$", text, re.M).group(1))
+    in_c = {define("IMAGE_TYPE_FLASH_MAP_1M"),
+            *range(define("IMAGE_TYPE_FLASH_MAP_1M_FIRST"), define("IMAGE_TYPE_FLASH_MAP_1M_LAST") + 1)}
+    assert in_c == {TYPE_1M, *SIBLING_TYPES}
+    # device_db's flash_map 1M boards have exactly these types, and no other board has one
+    assert in_c == {b["firmware_image_type"] for b in DB.values() if flash_map(b) == "1M"}
+    assert not in_c & {b["firmware_image_type"] for b in DB.values() if flash_map(b) != "1M"}
 
 
 def test_the_schema_has_the_fields():
     jsonschema = pytest.importorskip("jsonschema")
     schema = json.loads((ROOT / "device_db.schema.json").read_text())
     board_schema = schema["patternProperties"]["^[A-Z][A-Z0-9_]*$"]
-    for name in ZDMS16_2 + [TS110E]:
+    for name in ZDMS16_2 + [TS110E] + ZDMS16_1 + FJMS2PI9:
         entry = {**DB[name], "build": "yes" if DB[name]["build"] else "no"}  # YAML 1.2 strings
         jsonschema.validate(entry, board_schema)
         for bad in ({"flash_map": "2M"}, {"transition_image_types": []},
@@ -128,7 +183,7 @@ def test_is_built():
     db = {"A": {"config_str": "a;A;", "build": True}, "A2": {"config_str": "a;A;", "build": False},
           "B": {"config_str": "b;B;", "build": False}, "C": {"config_str": "c;C;"}}
     assert [is_built(db, db[n]) for n in "A A2 B C".split()] == [True, True, False, True]
-    assert all(is_built(DB, DB[n]) for n in ZDMS16_2)
+    assert all(is_built(DB, DB[n]) for n in ZDMS16_2 + ZDMS16_1 + FJMS2PI9)
 
 
 def generated(script: str) -> str:
@@ -137,9 +192,11 @@ def generated(script: str) -> str:
 
 
 def test_the_zha_quirk_and_the_device_list_keep_the_aliases():
-    assert generated("make_zha_quirk.py").count(f'"{DB[ZDMS16_2[0]]["config_str"]}"') == 3
-    rows = [r for r in generated("make_supported_devices.py").splitlines() if "ZDMS16-2" in r]
-    for name in ZDMS16_2:
+    quirk = generated("make_zha_quirk.py")
+    assert quirk.count(f'"{DB[ZDMS16_2[0]]["config_str"]}"') == len(ZDMS16_2 + FJMS2PI9)
+    assert quirk.count(f'"{DB[ZDMS16_1[0]]["config_str"]}"') == len(ZDMS16_1)
+    rows = [r for r in generated("make_supported_devices.py").splitlines() if "ZDMS16-" in r]
+    for name in ZDMS16_2 + ZDMS16_1 + FJMS2PI9:
         row = [r for r in rows if f"`{DB[name]['stock_manufacturer_name']}`" in r]
         assert len(row) == 1 and row[0].split("|")[2].strip() == "✔️", name
 
@@ -260,7 +317,10 @@ def test_the_from_tuya_file_gets_its_checks(overrides, arg):
 
 @pytest.mark.parametrize("image_type, map_, ok", [
     (TYPE_1M, "1M", True), (47120, "512K", True), (47122, "512K", True),
-    (TYPE_1M, "512K", False), (47120, "1M", False)])
+    (TYPE_1M, "512K", False), (47120, "1M", False),
+    # the sibling boards' types: the 1 MB map only; their neighbours: the 512 KB map only
+    (47131, "1M", True), (47138, "1M", True), (47131, "512K", False), (47138, "512K", False),
+    (47130, "512K", True), (47139, "512K", True), (47130, "1M", False), (47139, "1M", False)])
 def test_tc32_the_1m_type_goes_with_the_map(tmp_path, image_type, map_, ok):
     need_tc32()
     obj = "../../build/telink/telink/hal/zigbee_ota.o"
@@ -384,6 +444,37 @@ def test_a_board_without_transition_types_makes_no_transition_files(board_dir):
     assert not calls
 
 
+def test_a_sibling_board_makes_its_three_files_on_the_1m_map(board_dir):
+    """A flash_map 1M board without transition types (the ZDMS16-1): the normal build's three
+    files with its own type, on the 1 MB map (so src/telink/Makefile gives it the whole feature
+    set, as the ZDMS16-2's normal build: test_dimmer_remote_hold.py, test_tclk_check.py), and no
+    version order to check (no earlier build of another type)."""
+    res, calls = run_board_mk(board_dir, ["build-firmware", "generate-ota-files"], ZDMS16_1[0],
+                              KNOWN_OTA_VERSIONS="0xFFFFFFFE")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "has no transition image types: nothing to compare" in res.stdout
+    assert ota_files(calls) == [
+        ("tlc_switch-1.1.3-abcdef0.zigbee", "normal", SIBLING_TYPES[0], None, None),
+        ("tlc_switch-1.1.3-abcdef0-from_tuya.zigbee", "from_tuya", 54179, "0xFFFFFFFF", "4417"),
+        ("tlc_switch-1.1.3-abcdef0-forced.zigbee", "normal", SIBLING_TYPES[0], "0xFFFFFFFF", None),
+    ]
+    build = calls[1]
+    assert build["_args"] == "-C src/telink build -j32"
+    assert build["IMAGE_TYPE"] == str(SIBLING_TYPES[0])
+    assert build["CONFIG_STR"] == "nqqylykc;TS0601-ZDMS16-1;DM1;M;SWD3D7;"
+    for c in calls:
+        assert (c["FLASH_MAP"], c["TRANSITION"]) == ("1M", "0")
+        assert (c["SECONDARY_MCU_IMAGE"], c["DIMMER_ONLY"], c["HK_DIMMER"]) == ("true", "true", "")
+
+
+@pytest.mark.parametrize("goals", [["generate-ota-files"], ["generate-transition-ota"]])
+def test_a_sibling_board_has_no_transition_build(board_dir, goals):
+    res, calls = run_board_mk(board_dir, goals, ZDMS16_1[0], TRANSITION="1",
+                              KNOWN_OTA_VERSIONS="none")
+    assert res.returncode != 0 and "has no transition_image_types" in res.stdout
+    assert not calls
+
+
 def test_a_512k_board_is_as_before(board_dir):
     res, calls = run_board_mk(board_dir, ["generate-ota-files"], TS110E)
     assert res.returncode == 0, res.stderr
@@ -398,8 +489,9 @@ def test_a_512k_board_is_as_before(board_dir):
 @pytest.mark.parametrize("board, extra", [(ZDMS16_2[0], {}),
                                           (ZDMS16_2[0], {"TRANSITION": "1",
                                                          "KNOWN_OTA_VERSIONS": "none"}),
-                                          (TS110E, {}), ("MODULE_TUYA_ZTU_TS0001", {})],
-                         ids=["zdms16_2", "zdms16_2_transition", "ts110e", "plain"])
+                                          (TS110E, {}), ("MODULE_TUYA_ZTU_TS0001", {}),
+                                          (ZDMS16_1[0], {})],
+                         ids=["zdms16_2", "zdms16_2_transition", "ts110e", "plain", "zdms16_1"])
 def test_the_firmware_and_every_ota_file_get_the_same_variant_variables(board_dir, board, extra):
     """The ota target links the ELF again: with other variant variables the OTA file would carry
     another link than the checked one, or get another map's limit (OTA_LINK_VARS)."""
