@@ -26,8 +26,17 @@ void stub_millis_init() {
 }
 
 void stub_millis_freeze() {
-    frozen_millis = hal_millis();
-    time_frozen   = 1;
+    /* Frozen from the start (--freeze-time, before anything read the clock): at 0. The clock's own
+     * start and its first read are two looks at the real time, and with a millisecond boundary
+     * between them (now and then, more often on a loaded machine) the frozen time started at 1:
+     * the times a start-up keeps then differed between two runs of the same stub. */
+    if (!initialized) {
+        stub_millis_init();
+        frozen_millis = 0;
+    } else {
+        frozen_millis = hal_millis();
+    }
+    time_frozen = 1;
     io_log("TIMER", "Time frozen at %llu ms", (unsigned long long)frozen_millis);
 }
 

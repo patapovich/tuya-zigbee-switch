@@ -13,7 +13,8 @@
       "_TZE204_jtbgusdc",
       "_TZE204_o9gyszw2",
       "jtbgusdc"
-    ]
+    ],
+    "releaseNotes": "Step 1 of 2: this update moves the module to the 1 MB flash layout. It keeps the network, the bindings and the settings. After it, check for updates again and install the next one. One-way (no update back to an earlier build). Read first: https://github.com/patapovich/tuya-zigbee-switch/blob/home-dimmer/docs/updating.md#avatto-zdms16-2-two-updates-to-120"
   },
   {
     "fileName": "tlc_switch-1.2.0-ebfc1d3d-to1m-47121.zigbee",
@@ -29,7 +30,8 @@
       "_TZE204_jtbgusdc",
       "_TZE204_o9gyszw2",
       "jtbgusdc"
-    ]
+    ],
+    "releaseNotes": "Step 1 of 2: this update moves the module to the 1 MB flash layout. It keeps the network, the bindings and the settings. After it, check for updates again and install the next one. One-way (no update back to an earlier build). Read first: https://github.com/patapovich/tuya-zigbee-switch/blob/home-dimmer/docs/updating.md#avatto-zdms16-2-two-updates-to-120"
   },
   {
     "fileName": "tlc_switch-1.2.0-ebfc1d3d-to1m-from_tuya.zigbee",

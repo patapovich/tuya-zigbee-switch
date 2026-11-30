@@ -293,9 +293,9 @@ Please describe what you are working on, under ## Upcoming
 - Builds of a tree that differs from its commit in what goes into the image (files under
   `src/`, the board database, `board.mk`, `VERSION`, `NVM_MIGRATIONS_VERSION`) get a `+` after
   the hash in the build id (`swBuildId`) and the file names
-- ZDMS16-2 and TS110E: `remote_hold_like_wall_switch` per channel (bit 0 of Level Control
-  0xff13, NV; off by default), in the ZDMS16-2's normal builds on the 1 MB flash map and in the
-  TS110E's builds (see [changelog_home_dimmer.md](changelog_home_dimmer.md)). On, the hold of a remote or a switch
+- ZDMS16-2, ZDMS16-1 and TS110E: `remote_hold_like_wall_switch` per channel (bit 0 of Level
+  Control 0xff13, NV; off by default), in the ZDMS16 boards' normal builds on the 1 MB flash map
+  and in the TS110E's builds (see [changelog_home_dimmer.md](changelog_home_dimmer.md)). On, the hold of a remote or a switch
   bound to the channel (a Move or Move with On/Off) goes the way the module picks, as Open Dimmer
   picks its wall switch hold's: a Move with On/Off from off comes on at the minimum and goes up;
   at or near the minimum up, at or near the maximum down; the other way within 2 s of the last
@@ -308,7 +308,7 @@ Please describe what you are working on, under ## Upcoming
   keeps the way it sends. Z2M: on the ZDMS16-2 shown with the Open Dimmer settings (Open Dimmer
   2.2 or later, or `open_dimmer_settings: show`), on the TS110E always; read at configure (a unit
   paired before: after a Reconfigure)
-- ZDMS16-2 and TS110E: `remote_double_tap` per channel (bit 1 of the same Level Control 0xff13,
+- ZDMS16-2, ZDMS16-1 and TS110E: `remote_double_tap` per channel (bit 1 of the same Level Control 0xff13,
   the same NV; off by default), in the same builds (see [changelog_home_dimmer.md](changelog_home_dimmer.md)).
   On, two Toggles from the network within 500 ms take the light to full (MoveToLevelWithOnOff 254
   in 0.4 s, as the wall switch's double tap for its bound lights): a Toggle that would switch the

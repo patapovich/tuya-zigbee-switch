@@ -381,6 +381,10 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
     (`press_g`, `release_g` in `test_hk_dimmer_od_features.py`): the stub runs on between two
     commands, and on a loaded machine a gesture reported at once was out before the test's
     first read (one failure in a full run with four workers; the firmware was right).
+  - The stub's frozen clock (`--freeze-time`) starts at 0. Its start and its first read were two
+    looks at the real time, so now and then (more often on a loaded machine) a start-up kept
+    1 ms where another run kept 0, and the attribute listings that `test_dimmer_only.py`
+    compares differed in the dimmer chip link's start-up time (one failure in a full run).
 - The fork's builds include the TS110E (ZH-Z06, `_TZ3210_3mpwqzuu`) from this build on: its
   update and its conversion from the factory firmware (`-from_tuya`) are in the build branch's
   index, and each build's files are a release `ts110e-3mpwqzuu-<build>`
@@ -393,7 +397,8 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
     (`MODULE_AVATTO_ZDMS16_1`: `DM1`, model `TS0601-ZDMS16-1`, image type 47131; the other five
     boards are its aliases, `build: no`), with Open Dimmer carried as on the ZDMS16-2 and the
     channel 1 settings. On the 1 MB flash map from its first build, with everything the
-    ZDMS16-2's 1 MB builds have: no unit runs a 512 KB-map build, so there is no transition
+    ZDMS16-2's 1 MB builds have (the remote hold like the wall switch and the remote double tap
+    too, on its one channel): no unit runs a 512 KB-map build, so there is no transition
     build, and a stock module takes the build's `-from_tuya` file. The converter's stock
     ZDMS16-1 definition gets OTA for these names only, and the OTA index offers them the
     conversion. Not `_TZE204_tgdnh7pw` (a US wall dimmer with buttons that zigbee-herdsman-converters
@@ -401,7 +406,9 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
     Why it may work: the ZTU runs Tuya's generic `TL_common_link` firmware (the stock
     `_TZE284_jtbgusdc` ZTU app is byte for byte `TL_common_link` 1.0.14), so a ZDMS16-1 on
     `appVersion` 74 / 78 (seen for `nqqylykc` and `5cuocqty`) very likely has the same stock OTA
-    client as the converted ZDMS16-2 units. Not known: its dimming MCU.
+    client as the converted ZDMS16-2 units. Not known: its dimming MCU, and its Zigbee module's
+    flash size. The 1 MB map needs 1 MB of flash, as every ZDMS16-2 seen so far has; on a
+    512 KB module the image hangs at the start-up, and only a wired flash (SWS) brings it back.
     Home Assistant: the stock definition names no endpoint, the converted one names it `dimmer`,
     so expect new entity ids (with `_dimmer`).
   - **AVATTO ZDMS16-2** `_TZE204_fjms2pi9` and `_TZE284_fjms2pi9`: boards of their own with the
@@ -429,6 +436,10 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
   the files per board. A `--board-label` of a board without images stops the publish (a build
   that missed a board). The TS110E keeps its own release, and the pinned transition entries are
   left alone as before.
+- The pinned transition entries (image types 47120 and 47121, the update and the forced one)
+  carry release notes: step 1 of 2, what the step keeps, to check for updates again after it,
+  that it is one-way, and the link to [updating.md](updating.md#avatto-zdms16-2-two-updates-to-120).
+  Zigbee2MQTT 2.8 or newer shows them in the update dialog.
 - The 1 MB flash map's image types are now 47123 and 47131..47138 (the compile-time check of
   `src/telink/hal/zigbee_ota.c`): a build of one of them without `FLASH_MAP=1M`, or a 1 MB-map
   build of another type, does not compile. A `flash_map: 1M` board may have no

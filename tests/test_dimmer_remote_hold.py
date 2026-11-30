@@ -493,7 +493,7 @@ def test_the_transitions_copy_knows_no_item_id():
 
 # --- the converter -----------------------------------------------------------------------------
 
-def test_the_converter_shows_it_on_the_zdms16_2_and_the_ts110e_only():
+def test_the_converter_shows_it_on_the_zdms16_boards_and_the_ts110e_only():
     from generated_converter import run_node
     from test_converter_own_mcu import ZDMS
     out = json.loads(run_node(ZDMS + """
@@ -510,7 +510,9 @@ console.log(JSON.stringify({
     stock: shown(ver("1.0.7")).filter((n) => n.startsWith("remote_hold")),
     show: shown(ver("1.0.7"), {open_dimmer_settings: "show"}).filter((n) => n.startsWith("remote_hold")),
     ts110e: names(ts, ver("1.0.0")).filter((n) => n.startsWith("remote_hold")),
-    others: definitions.filter((d) => d.extend && d.model !== def.model && d !== ts)
+    one: definitions.filter((d) => d.extend && d.model === "ZDMS16-1")
+        .map((d) => names(d, ver("2.2.8 own")).filter((n) => n.startsWith("remote_"))),
+    others: definitions.filter((d) => d.extend && d.model !== def.model && d.model !== "ZDMS16-1" && d !== ts)
         .flatMap((d) => names(d, ver("2.2.8 own"))).filter((n) => n.startsWith("remote_")),
     tsText: ts.extend.filter((x) => !x.fake).flatMap((x) => x.exposes ?? [])
         .flatMap((x) => (typeof x === "function" ? x(ver("1.0.0"), {}) : [x]))
@@ -523,6 +525,9 @@ console.log(JSON.stringify({
                                         "remote_hold_like_wall_switch_l2"]
     assert out["stock"] == []                  # a stock MCU's entities stay as they were
     assert out["ts110e"] == out["od"]          # the TS110E: always (its virtual MCU's version)
+    # the one-channel ZDMS16-1 boards (the same build with one dimmer): both keys, on its channel
+    assert out["one"] and all(n == ["remote_hold_like_wall_switch_dimmer", "remote_double_tap_dimmer"]
+                              for n in out["one"])
     assert out["others"] == []                 # no other model's build has the attribute
     assert len(out["tsText"]) == 2
     for text in out["tsText"]:

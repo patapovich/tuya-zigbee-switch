@@ -49,8 +49,8 @@ For example, to have a 2-gang dimmer's first wall switch also switch a group of 
 A remote or another switch bound to a light (Level Control) dims it with Move and Stop, the way the
 remote sends; a Move with On/Off down turns the light off at the bottom, as ZCL says. A switch with
 one button for both ways only alternates up and down from hold to hold (this firmware's own switches
-do, starting up). For such a switch the ZDMS16-2 (its normal builds on the 1 MB map) and the
-TS110E (from 1.2.0) can take the hold like their wall switch's: `remote_hold_like_wall_switch` of
+do, starting up). For such a switch the ZDMS16-2 and ZDMS16-1 (their normal builds on the 1 MB
+map) and the TS110E (from 1.2.0) can take the hold like their wall switch's: `remote_hold_like_wall_switch` of
 the light (bit 0 of Level Control 0xff13). The light then picks the way of each hold: a hold with on/off from off comes on at the
 minimum and goes up; at or near the minimum up, at or near the maximum down; the other way when the
 hold starts within 2 s of the last one's end; else towards the far end. Down it stops at the minimum
