@@ -483,6 +483,25 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
     in `device_config`); the stock `TS110E_1gang_1` / `TS110E_1gang_2` definitions get OTA for
     these three names only.
 
+- **TS110E "klt" names, experimental** (the experimental index only): `_TZ3210_pagajpog`
+  (Lonsonho QS-Zigbee-D02-TRIAC-2C-LN, two channels) and `_TZ3210_ngqk6jia` (Lonsonho
+  QS-Zigbee-D02-TRIAC-LN_1, one channel) get an image each (image types 47125 and 47126, converted
+  models `TS110E-KLT-2CH` and `TS110E-KLT-1CH`). **Neither has run on a unit**, and no unit has
+  been opened. Their pins (S1 B5, S2 B4, button C2, LED C3) and level frames are read from the
+  two names' public stock images, not guessed; the dimming MCU itself has not been seen. What is
+  known and what is not: [ts110e.md](ts110e.md#klt-names-experimental).
+  - `hk_dimmer.c`: `HK_KLT` (device_db `hk_frame: klt`, board.mk `HK_FRAME`): the bare level
+    frame the stock firmware sends (`FF 55 <ch> <L1> <L2> <ramp> 0A`; with `HK_ONE_CHANNEL`
+    `FF 55 <L> <ramp> 0A`), no range command, and `momentary` as the wall inputs' default. The
+    codes that MCU sends to the module are not read. The other images do not change: built
+    before and after with one fixed version, the TS110E's, its one-channel image's and the
+    ZDMS16-2's and ZDMS16-1's `.bin` are byte for byte the same.
+  - OTA index: both images' `-from_tuya` entries stay in the default index with the converted
+    names alone; the experimental index adds them for the stock names (65..69 and 66..70) with
+    a warning of their own.
+  - Converter: definitions for `TS110E-KLT-2CH` and `TS110E-KLT-1CH`; the stock `TS110E_2gang_2`
+    and `TS110E_1gang_2` definitions get OTA for these two names too.
+
 ## 1.1.3-d903f5ea (2026-11-24), carries Open Dimmer 2.2.8
 
 - Carries Open Dimmer 2.2.8.

@@ -211,9 +211,14 @@ TS110E_EXTENDS = [
 
 
 def test_ts110e_entities_are_as_deployed():
+    """The tested board's definition, and the two-channel klt board's (experimental): the same
+    entities."""
     blocks = [d for d in definitions() if model_of(d) == "TS110E_2gang_2"]
-    assert len(blocks) == 1
+    assert len(blocks) == 2 and '"TS110E-ZH-Z06"' in blocks[0] and '"TS110E-KLT-2CH"' in blocks[1]
     assert [summary(e) for e in extend_entries(blocks[0])] == TS110E_EXTENDS
+    # (the klt board's MCU version text names no chip: nothing else differs)
+    assert [summary(e) for e in extend_entries(blocks[1])] == \
+        [e.replace("mcuVersion(mcu_version)", "mcuVersion(mcu_version, klt)") for e in TS110E_EXTENDS]
 
 
 # The ZDMS16-1 (DM1): the ZDMS16-2's extends for one channel named dimmer (the generator's

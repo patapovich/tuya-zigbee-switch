@@ -99,7 +99,7 @@ def test_the_pinned_files_offer_nothing_to_an_untested_name():
     conversion is the normal build's from_tuya entry, with the warning and the version bounds)."""
     db = yaml.safe_load((ROOT / "device_db.yaml").read_text())
     untested = {b["stock_manufacturer_name"] for b in db.values() if b.get("untested")}
-    assert len(untested) == 14     # 8 ZDMS16 names, 6 experimental TS110E names (3 of them one-channel)
+    assert len(untested) == 16     # 8 ZDMS16 names, 8 experimental TS110E names (3 one-channel, 2 klt)
     for name in ("pinned_router.json", "pinned_router-FORCE.json"):
         f = ROOT / "zigbee2mqtt" / "ota" / name
         if not f.exists():
@@ -246,14 +246,20 @@ def test_build_yml_merges_after_the_builds_and_tells_the_release_step():
     assert ("PINNED=(--pinned zigbee2mqtt/ota/pinned_router.json "
             "--pinned zigbee2mqtt/ota/pinned_router-FORCE.json)") in publish
     calls = publish.split("python3 helper_scripts/ota_release_assets.py")[1:]
-    # a release per image line: the ZDMS16's, the TS110E's, the one-channel TS110E's (experimental)
-    assert len(calls) == 3 and all('"${PINNED[@]}"' in c for c in calls)
+    # a release per image line: the ZDMS16's, the TS110E's, the one-channel TS110E's and the klt
+    # TS110E names' (the last two experimental)
+    assert len(calls) == 4 and all('"${PINNED[@]}"' in c for c in calls)
     assert [re.search(r"--tag-prefix (\S+)", c).group(1) for c in calls] == ["zdms16-2", "ts110e-3mpwqzuu",
-                                                                           "ts110e-1ch"]
+                                                                           "ts110e-1ch", "ts110e-klt"]
     assert "--bin-dir bin/router/MODULE_TUYA_TS110E_1CH_K1MSUVG6 " in calls[2]
-    # its release text names the index that offers its conversion; that index is written again
+    # the two klt images in one release, each board labelled (so a build without one of them stops)
+    for board in ("MODULE_TUYA_TS110E_KLT_PAGAJPOG", "MODULE_TUYA_TS110E_KLT_1CH_NGQK6JIA"):
+        assert f"--bin-dir bin/router/{board} " in calls[3] and f'--board-label "{board}=' in calls[3]
+    assert "ts110e.md#klt-names-experimental" in calls[3] and '--carried-image ""' in calls[3]
+    # their release texts name the index that offers the conversion; that index is written again
     # after the last call, from the default one with its links at the release assets
-    assert '--index-url "${INDEX_URL%.json}-EXPERIMENTAL.json"' in calls[2]
+    for call in calls[2:]:
+        assert '--index-url "${INDEX_URL%.json}-EXPERIMENTAL.json"' in call
     assert publish.rindex("\nmake tools/experimental_ota_index\n") > publish.rindex("ota_release_assets.py")
 
 

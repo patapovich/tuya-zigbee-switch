@@ -64,6 +64,36 @@ per channel stays the two-channel one (the NV items, the DPs, the attribute ids)
 part is unused, its DPs get no answer, its attributes are not in the tables. Token: `HK<s1><button><led>`,
 with `DM1`.
 
+### klt boards (experimental, never run on a unit)
+
+A build with `HK_KLT` (device_db `hk_frame: klt`; [ts110e.md](ts110e.md#klt-names-experimental)) is for
+the boards of Tuya's "klt" TS110E firmware line: `_TZ3210_pagajpog` (two channels) and, with
+`HK_ONE_CHANNEL`, `_TZ3210_ngqk6jia` (one). Their stock images are public (`oem_ztu_dimmer2_klt` 1.0.5,
+`oem_ztu_dimmer1_klt` 1.0.6) and were disassembled; this is what they send, and what the build sends:
+
+| | Two channels | One channel |
+|---|---|---|
+| Level frame | `FF 55 <ch> <L1> <L2> <ramp, 2 bytes> 0A` (8 bytes; `ch` 01 / 02, both levels in every frame) | `FF 55 <L> <ramp, 2 bytes> 0A` (6 bytes, no channel byte) |
+| Example: channel 1 on at 0x80 (channel 2 at 0x40), ramp 1500 | `FF 55 01 80 40 05 DC 0A` | `FF 55 80 05 DC 0A` |
+| Token | `HKB5B4C2C3`, with `DM2` | `HKB5C2C3`, with `DM1` |
+
+- No `00 00` before or after the frame, no range command (the stock code has no `55 AA` frame but
+  the SDK's factory test one), no other frame.
+- The stock firmware's off frame of a channel has `00 00` as both levels; this build sends the
+  other channel's level as it is. That the MCU takes only the level of the channel the frame names
+  follows from the stock on frame, which carries the other channel's kept level whether it is lit
+  or not.
+- UART, as on the tested board: port 0, TX B1, RX B7, 9600 8N1. The stock firmware also reads RX:
+  `5A A5 <code>`, no length, no checksum (03 / 04 channel 1 on / off, 01 / 02 channel 2, 09 / 0A
+  both, 83 / 84 and 81 / 82 dimming up / down start, C3 / C4 and C1 / C2 its stop). This build does
+  not read it: the bytes are dropped by the UART driver's ring.
+- Everything else is the tested board's virtual MCU unchanged (the fader's steps every 20 ms at
+  ramp `00 00`, `mcu_ramp` with a change made at once, the start-up's two sendings, the level
+  again after 60 s). None of that is what this MCU gets from its stock firmware (a step of 4
+  every 50..100 ms with ramp `05 DC` or `03 20`, one frame per channel at the start, levels
+  0..254): to check on the first unit.
+- The wall inputs' default is `momentary` (the stock firmware knows push buttons only).
+
 ## The virtual Tuya MCU (this firmware, `hk_dimmer.c`)
 
 The module's dimmer endpoints talk to `hk_dimmer.c` as to a ZDMS16-2 MCU, never over the wire: DPs 1..5 /

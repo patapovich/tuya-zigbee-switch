@@ -306,6 +306,7 @@ const romasku = {
         }),
     // hk: the ZH-Z06 dimmers, whose module is a virtual MCU in front of the factory dimming MCU:
     // the version is the virtual MCU's (its fixed 1.0.0), not of the chip that drives the outputs.
+    // hk = "klt": a board of the klt line, whose dimming MCU has not been seen (no chip name).
     mcuVersion: (name, endpointName, hk = false) => {
         const result = text({
             name,
@@ -314,7 +315,7 @@ const romasku = {
             cluster: "genBasic",
             attribute:  { ID: 0xff12, type: 0x42 }, // char str
             description: hk
-                ? "Version of the module's virtual MCU, the interface between the dimmer endpoints and the dimming MCU (always 1.0.0). The dimming MCU (HK32F030M) runs its factory firmware, which tells no version"
+                ? `Version of the module's virtual MCU, the interface between the dimmer endpoints and the dimming MCU (always 1.0.0). The dimming MCU${hk === "klt" ? "" : " (HK32F030M)"} runs its factory firmware, which tells no version`
                 : "Firmware version of the secondary MCU (the chip that drives the outputs)",
             entityCategory: "diagnostic",
         });
@@ -2176,7 +2177,7 @@ const definitions = [
             // Device: technical settings last, on the device itself (no endpoint: they are the
             // module's, not a channel's; the attributes are endpoint 1's Basic cluster).
             {% if device.has_secondary_mcu %}
-            romasku.mcuVersion("mcu_version"{% if device.hk_dimmer %}, undefined, true{% endif %}),
+            romasku.mcuVersion("mcu_version"{% if device.hk_dimmer %}, undefined, {{ '"klt"' if device.hk_frame == "klt" else "true" }}{% endif %}),
             {% if device.secondary_mcu_image %}
             romasku.mcuFirmware(),
             romasku.mcuBuild(),

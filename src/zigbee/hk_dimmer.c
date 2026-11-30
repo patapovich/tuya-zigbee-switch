@@ -63,6 +63,21 @@
 #else
 #define HK_ACTIVE            HK_CHANNELS
 #endif
+
+/* HK_KLT (device_db hk_frame: klt): the boards of Tuya's "klt" TS110E firmware line
+ * (_TZ3210_pagajpog, two channels; with HK_ONE_CHANNEL _TZ3210_ngqk6jia, one). EXPERIMENTAL: no
+ * unit has run this build. Their stock firmware (public OTA images, docs/ts110e.md "klt names")
+ * sends the dimming MCU a bare level frame, FF 55 <ch> <L1> <L2> <ramp, 2 bytes> 0A, or with one
+ * channel FF 55 <L> <ramp, 2 bytes> 0A, and no range command; this build sends the same bytes
+ * and nothing else. What that MCU sends back (5A A5 <code>) is not read. Their wall inputs are
+ * push buttons (the stock firmware has no other switch type): the default here. */
+#ifndef HK_DEFAULT_SWITCH
+#ifdef HK_KLT
+#define HK_DEFAULT_SWITCH    2      /* SWITCH_MOMENTARY */
+#else
+#define HK_DEFAULT_SWITCH    0      /* SWITCH_TOGGLE */
+#endif
+#endif
 #define HK_DP_BASE(ch)    (1 + 6 * (ch))
 #define HK_DP_ONOFF          0
 #define HK_DP_LEVEL          1
@@ -518,7 +533,9 @@ static uint16_t g_seq;
 
 static uint8_t  g_started;
 static uint8_t  g_warm;          /* this start was a reset of the module alone */
+#ifndef HK_KLT
 static uint8_t  g_range_due;
+#endif
 static uint32_t g_last_frame_ms;
 static uint8_t  g_next_ch;
 static uint8_t  g_led_lit;
@@ -870,7 +887,7 @@ static void nv_load(void) {
         memset(&g_nv, 0, sizeof(g_nv));
         g_nv.power_on = POWER_ON_OFF;
         for (uint8_t ch = 0; ch < HK_ACTIVE; ch++) {
-            g_nv.ch[ch].switch_type = SWITCH_TOGGLE;
+            g_nv.ch[ch].switch_type = HK_DEFAULT_SWITCH;
             g_nv.ch[ch].value       = VALUE_MAX;
             g_nv.ch[ch].min         = VALUE_MIN;
             g_nv.ch[ch].max         = VALUE_MAX;
@@ -1252,7 +1269,13 @@ static void identify(uint8_t ch, uint8_t s) {
     }
 }
 
+#if defined(HK_KLT) && defined(HK_ONE_CHANNEL)
+#define HK_FRAME_LEN    6       /* FF 55 L rampH rampL 0A */
+#elif defined(HK_KLT)
+#define HK_FRAME_LEN    8       /* FF 55 ch L1 L2 rampH rampL 0A */
+#else
 #define HK_FRAME_LEN    12
+#endif
 
 /* One frame to the dimming MCU; 1 when the UART took it (see HK_TX_RETRY_MS). */
 static uint8_t hk_write(const uint8_t *frame) {
@@ -1277,22 +1300,40 @@ static uint8_t hk_write(const uint8_t *frame) {
  * other one is its current level anyway, should this MCU take both. 1 when written. */
 static uint8_t hk_send_level(uint8_t ch, uint8_t level, uint16_t ramp) {
     hk_channel_t *r = &g_ch[ch];
-    uint8_t       frame[HK_FRAME_LEN] = { 0x00,
-                                          0x00,
-                                          0xFF,
-                                          0x55,
-                                          (uint8_t)(ch + 1),
-                                          0x00,
-                                          0x00,
-                                          (uint8_t)(ramp >> 8),
-                                          (uint8_t)ramp,
-                                          0x0A,
-                                          0x00, 0x00 };
+
+#if defined(HK_KLT) && defined(HK_ONE_CHANNEL)
+    /* The klt one-channel stock frame: no channel byte, one level. */
+    uint8_t frame[HK_FRAME_LEN] = { 0xFF, 0x55, level, (uint8_t)(ramp >> 8), (uint8_t)ramp, 0x0A };
+#elif defined(HK_KLT)
+    /* The klt two-channel stock frame: the reference board's without its 00 00 at both ends. */
+    uint8_t frame[HK_FRAME_LEN] = { 0xFF,
+                                    0x55,
+                                    (uint8_t)(ch + 1),
+                                    g_ch[0].sent,
+                                    g_ch[1].sent,
+                                    (uint8_t)(ramp >> 8),
+                                    (uint8_t)ramp,
+                                    0x0A };
+
+    frame[3 + ch] = level;
+#else
+    uint8_t frame[HK_FRAME_LEN] = { 0x00,
+                                    0x00,
+                                    0xFF,
+                                    0x55,
+                                    (uint8_t)(ch + 1),
+                                    0x00,
+                                    0x00,
+                                    (uint8_t)(ramp >> 8),
+                                    (uint8_t)ramp,
+                                    0x0A,
+                                    0x00, 0x00 };
 
     for (uint8_t i = 0; i < HK_ACTIVE; i++) {
         frame[5 + i] = g_ch[i].sent;
     }
     frame[5 + ch] = level;
+#endif
     if (!hk_write(frame)) {
 #ifdef MCU_FLASHER_DUMP
         tuya_mcu_diag_log(HK_DIAG_FRAME, (uint8_t)(0x80u | (ch + 1u)),
@@ -1311,7 +1352,10 @@ static uint8_t hk_send_level(uint8_t ch, uint8_t level, uint16_t ramp) {
     return 1;
 }
 
-#ifdef HK_ONE_CHANNEL
+#ifdef HK_KLT
+/* The klt boards: no range command (their stock firmware has none; min / max are done in the
+ * module there too). */
+#elif defined(HK_ONE_CHANNEL)
 
 /* The one-channel boards: channel mask 01. What their stock firmware sends is not known (no
  * image of one is public); the two-channel one builds the mask as 1 << channel over its two
@@ -1513,6 +1557,7 @@ void hk_dimmer_poll(void) {
         now - g_tx_wait_from < g_tx_wait_ms) {
         return;
     }
+#ifndef HK_KLT
     if (g_range_due) {
         g_last_frame_ms = now;
 #ifdef HK_ONE_CHANNEL
@@ -1522,6 +1567,7 @@ void hk_dimmer_poll(void) {
 #endif
         return;
     }
+#endif
     for (uint8_t i = 0; i < HK_ACTIVE; i++) {
         uint8_t ch = (uint8_t)((g_next_ch + i) % HK_ACTIVE);
 
@@ -1540,7 +1586,9 @@ static void boot_send(void *arg) {
     uint8_t first = arg != NULL;
 
     g_started = 1;
-#ifdef HK_ONE_CHANNEL
+#ifdef HK_KLT
+    /* (no range command on these boards) */
+#elif defined(HK_ONE_CHANNEL)
     g_range_due = g_warm ? 0 : 2;   /* both forms (hk_send_range) */
 #else
     g_range_due = !g_warm;

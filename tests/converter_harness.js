@@ -212,6 +212,7 @@ const fakes = {
     // the stock TS110E's own definition (zigbee-herdsman-converters devices/tuya.js)
     "zigbee-herdsman-converters/devices/tuya": {definitions: [
         {fingerprint: [{modelID: "TS110E", manufacturerName: "_TZ3210_pagajpog"},
+                       {modelID: "TS110E", manufacturerName: "_TZ3210_vfwhhldz"},
                        {modelID: "TS110E", manufacturerName: "_TZ3210_3mpwqzuu"}],
          model: "TS110E_2gang_2", vendor: "Tuya", description: "2 channel dimmer",
          exposes: ["stock exposes"], fromZigbee: ["stock fz"], toZigbee: ["stock tz"]},
@@ -228,6 +229,7 @@ const fakes = {
          model: "TS110E_1gang_1", vendor: "Tuya", description: "1 channel dimmer (earlier)",
          exposes: ["stock exposes 1g1"], fromZigbee: ["stock fz 1g1"], toZigbee: ["stock tz 1g1"]},
         {fingerprint: [{modelID: "TS110E", manufacturerName: "_TZ3210_ngqk6jia"},
+                       {modelID: "TS110E", manufacturerName: "_TZ3210_zzzzzzzz"},
                        {modelID: "TS110E", manufacturerName: "_TZ3210_k1msuvg6"}],
          model: "TS110E_1gang_2", vendor: "Tuya", description: "1 channel dimmer", ota: true,
          exposes: ["stock exposes 1g2"], fromZigbee: ["stock fz 1g2"], toZigbee: ["stock tz 1g2"]},

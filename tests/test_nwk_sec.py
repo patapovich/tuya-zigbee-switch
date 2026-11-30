@@ -1271,10 +1271,11 @@ console.log(JSON.stringify(definitions.filter((d) => d.extend).map((d) => [d.mod
     shown = {model for model, exposes in out if exposes}
     # the modules converted with W4c; the untested ZDMS16-1 and fjms2pi9 definitions too (the
     # ZDMS16-2's firmware, one channel for the ZDMS16-1), and the experimental one-channel
-    # TS110E's (TS110E_1gang_2: the TS110E's firmware with one channel)
+    # TS110E's (TS110E_1gang_2: the TS110E's firmware with one channel) and the two klt boards'
+    # (the same firmware with their MCU's frame: one more of each TS110E model)
     assert shown == {"ZDMS16-2", "ZDMS16-1", "TS110E_2gang_2", "TS110E_1gang_2"}
     assert sorted(model for model, exposes in out if exposes) == \
-        ["TS110E_1gang_2", "TS110E_2gang_2"] + ["ZDMS16-1"] * 6 + ["ZDMS16-2"] * 5
+        ["TS110E_1gang_2"] * 2 + ["TS110E_2gang_2"] * 2 + ["ZDMS16-1"] * 6 + ["ZDMS16-2"] * 5
     for model, exposes in out:
         if exposes:
             assert exposes == [{"type": "enum", "access": 5, "values": [

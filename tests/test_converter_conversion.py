@@ -40,9 +40,11 @@ console.log(JSON.stringify(stock.map((d) => ({vendor: d.vendor, ota: d.ota, fing
         "vendor": "Tuya", "ota": True, "zigbeeModel": None,
         # the boards' stock names only (device_db); not the other TS110E the stock definition
         # has. _TZ3210_jl1jvahv: an experimental board that zigbee-herdsman-converters has no
-        # definition of, so this one stands in for it
+        # definition of, so this one stands in for it. _TZ3210_pagajpog: the two-channel klt
+        # board (experimental, an image of its own: test_converter_hk_klt.py)
         "fingerprint": [{"modelID": "TS110E", "manufacturerName": "_TZ3210_3mpwqzuu"},
-                        {"modelID": "TS110E", "manufacturerName": "_TZ3210_jl1jvahv"}],
+                        {"modelID": "TS110E", "manufacturerName": "_TZ3210_jl1jvahv"},
+                        {"modelID": "TS110E", "manufacturerName": "_TZ3210_pagajpog"}],
         "exposes": ["stock exposes"],
     }]
 

@@ -514,8 +514,10 @@ console.log(JSON.stringify({
         .map((d) => names(d, ver("2.2.8 own")).filter((n) => n.startsWith("remote_"))),
     tsOne: definitions.filter((d) => d.extend && d.model === "TS110E_1gang_2")
         .map((d) => names(d, ver("1.0.0")).filter((n) => n.startsWith("remote_"))),
-    others: definitions.filter((d) => d.extend && d.model !== def.model && d.model !== "ZDMS16-1" && d !== ts
-                                      && d.model !== "TS110E_1gang_2")
+    tsKlt: definitions.filter((d) => d.extend && d.model === ts.model && d !== ts)
+        .map((d) => names(d, ver("1.0.0")).filter((n) => n.startsWith("remote_hold"))),
+    others: definitions.filter((d) => d.extend && d.model !== def.model && d.model !== "ZDMS16-1"
+                                      && d.model !== ts.model && d.model !== "TS110E_1gang_2")
         .flatMap((d) => names(d, ver("2.2.8 own"))).filter((n) => n.startsWith("remote_")),
     tsText: ts.extend.filter((x) => !x.fake).flatMap((x) => x.exposes ?? [])
         .flatMap((x) => (typeof x === "function" ? x(ver("1.0.0"), {}) : [x]))
@@ -531,8 +533,10 @@ console.log(JSON.stringify({
     # the one-channel ZDMS16-1 boards (the same build with one dimmer): both keys, on its channel
     assert out["one"] and all(n == ["remote_hold_like_wall_switch_dimmer", "remote_double_tap_dimmer"]
                               for n in out["one"])
-    # the one-channel TS110E (experimental; the TS110E's build with one channel): the same
-    assert out["tsOne"] == [["remote_hold_like_wall_switch_dimmer", "remote_double_tap_dimmer"]]
+    # the one-channel TS110E (experimental; the TS110E's build with one channel): the same, and
+    # so on the two klt boards (experimental; the same builds with their dimming MCU's frame)
+    assert out["tsOne"] == [["remote_hold_like_wall_switch_dimmer", "remote_double_tap_dimmer"]] * 2
+    assert out["tsKlt"] == [out["od"]]
     assert out["others"] == []                 # no other model's build has the attribute
     assert len(out["tsText"]) == 2
     for text in out["tsText"]:

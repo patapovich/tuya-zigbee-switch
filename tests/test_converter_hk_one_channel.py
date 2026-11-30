@@ -19,11 +19,12 @@ const pick = (model) => definitions.filter((d) => d.model === model && !d.extend
                   names: d.fingerprint.map((f) => [f.modelID, f.manufacturerName])}));
 console.log(JSON.stringify({g1: pick("TS110E_1gang_1"), g2: pick("TS110E_1gang_2")}));
 """))
-    # not the definitions' other names (_TZ3210_yyyyyyyy, _TZ3210_ngqk6jia: other boards)
+    # not the definitions' other names (_TZ3210_yyyyyyyy, _TZ3210_zzzzzzzz: other boards);
+    # _TZ3210_ngqk6jia is the one-channel klt board's (test_converter_hk_klt.py)
     assert out["g1"] == [{"vendor": "Tuya", "ota": True, "exposes": ["stock exposes 1g1"], "zigbeeModel": None,
                           "names": [["TS110E", "_TZ3210_cyuyd5az"], ["TS110E", "_TZ3210_zxbtub8r"]]}]
     assert out["g2"] == [{"vendor": "Tuya", "ota": True, "exposes": ["stock exposes 1g2"], "zigbeeModel": None,
-                          "names": [["TS110E", "_TZ3210_k1msuvg6"]]}]
+                          "names": [["TS110E", "_TZ3210_k1msuvg6"], ["TS110E", "_TZ3210_ngqk6jia"]]}]
 
 
 SET = DEF + """
@@ -145,7 +146,7 @@ def test_the_board_is_in_the_db_as_these_tests_take_it():
 
     import yaml
     db = yaml.safe_load((Path(__file__).resolve().parent.parent / "device_db.yaml").read_text())
-    boards = {n: b for n, b in db.items() if isinstance(b, dict) and b.get("hk_channels")}
+    boards = {n: b for n, b in db.items() if isinstance(b, dict) and b.get("hk_channels") and not b.get("hk_frame")}
     assert {b["stock_manufacturer_name"]: b["stock_converter_model"] for b in boards.values()} == {
         "_TZ3210_k1msuvg6": "TS110E_1gang_2", "_TZ3210_cyuyd5az": "TS110E_1gang_1",
         "_TZ3210_zxbtub8r": "TS110E_1gang_1"}

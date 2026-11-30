@@ -30,6 +30,12 @@
  * untested, their pins and their MCU's range command are guesses, docs/ts110e.md): the first
  * channel only, with everything of it where a two-channel board has it. Config token:
  * HK<s1><button><led>, e.g. HKB4C3C2, with DM1.
+ *
+ * The boards of Tuya's "klt" TS110E firmware line (a build with HK_KLT: device_db hk_frame: klt;
+ * untested, docs/ts110e.md "klt names"): another dimming MCU on the same UART, which gets the
+ * level frame its stock firmware sends, FF 55 <ch> <L1> <L2> <ramp> 0A (with HK_ONE_CHANNEL
+ * FF 55 <L> <ramp> 0A), and no range command. Read from the public stock images, with the pins:
+ * HKB5B4C2C3 (HKB5C2C3). The wall inputs are momentary by default. Everything else is as above.
  */
 
 #ifdef HK_DIMMER

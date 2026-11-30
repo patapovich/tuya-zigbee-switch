@@ -225,6 +225,11 @@
           "enum": [1],
           "description": "A one-channel board of the hk_dimmer family: the virtual MCU's first channel only (-DHK_ONE_CHANNEL; the HK token without S2: HK<s1><button><led>, with DM1). Not given: both channels. Boards of one config_str give the same value (one image)"
         },
+        "hk_frame": {
+          "type": "string",
+          "enum": ["klt"],
+          "description": "A board of the hk_dimmer family whose dimming MCU takes another level frame. klt: the boards of Tuya's klt TS110E firmware line (-DHK_KLT): the bare frame FF 55 <ch> <L1> <L2> <ramp> 0A, with hk_channels 1 FF 55 <L> <ramp> 0A, no range command, and push buttons as the wall inputs' default. Not given: the ZH-Z06 frame. Boards of one config_str give the same value (one image)"
+        },
         "dp_attributes": {
           "oneOf": [
             {"type": "null"},
@@ -329,7 +334,7 @@
         "threads",
         "store"
       ],
-      "dependencies": {"untested": ["stock_min_file_version", "stock_max_file_version"], "experimental": ["untested"], "hk_channels": ["hk_dimmer"]},
+      "dependencies": {"untested": ["stock_min_file_version", "stock_max_file_version"], "experimental": ["untested"], "hk_channels": ["hk_dimmer"], "hk_frame": ["hk_dimmer"]},
       "additionalProperties": false
     }
   },

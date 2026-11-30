@@ -142,6 +142,18 @@ EXPERIMENTAL_OWN_IMAGE_RELEASE_NOTES = (
 )
 
 
+# The same for the boards of the klt firmware line (device_db hk_frame: klt): an image of their
+# own that has never run on a unit either, but its pins and frames are read from the model's
+# public stock image.
+EXPERIMENTAL_KLT_RELEASE_NOTES = (
+    "EXPERIMENTAL and UNTESTED: this image has never run on a unit. Its pins and level frames "
+    "are read from this model's public stock firmware; the dimming MCU has not been seen, and "
+    "no unit has been converted. The conversion is one-way by OTA (the stock image is public: a "
+    "wired flash can take a unit back); the light may stay dark or flicker. Read first: "
+    "https://github.com/patapovich/tuya-zigbee-switch/blob/home-dimmer/docs/ts110e.md#klt-names-experimental"
+)
+
+
 def experimental_index(index_data: list[dict], db: dict) -> tuple[list[dict], list[str]]:
     """(the index plus the experimental boards' conversion entries, a line per board about what
     was done). An experimental board gets a copy of the -from_tuya entry of the built board
@@ -149,14 +161,15 @@ def experimental_index(index_data: list[dict], db: dict) -> tuple[list[dict], li
     boards with the same image and the same versions share one entry. A board whose image is not
     in the index (not built in this run) gets none. The built board is a tested one (its entry
     names its stock name) or an experimental one with an image of its own (its entry names only
-    its converted name, from_tuya_entries; EXPERIMENTAL_OWN_IMAGE_RELEASE_NOTES)."""
+    its converted name, from_tuya_entries; EXPERIMENTAL_OWN_IMAGE_RELEASE_NOTES, or for a board
+    of the klt line EXPERIMENTAL_KLT_RELEASE_NOTES)."""
     out, notes, groups = list(index_data), [], {}
     for name, board in db.items():
         if not (isinstance(board, dict) and board.get("experimental")):
             continue
         built = [o for o in db.values() if isinstance(o, dict) and o.get("build", True)
                  and o.get("config_str") == board.get("config_str") and o.get("stock_manufacturer_name")]
-        source, own_image = None, False
+        source, own_image, text = None, False, EXPERIMENTAL_RELEASE_NOTES
         for b in built:
             # (an experimental built board's stock name is hidden: its converted name is there)
             named = b["config_str"].split(";")[0] if b.get("experimental") else b["stock_manufacturer_name"]
@@ -168,6 +181,9 @@ def experimental_index(index_data: list[dict], db: dict) -> tuple[list[dict], li
                            and "minFileVersion" not in e), None)
             if source:
                 own_image = bool(b.get("experimental"))
+                if own_image:
+                    text = (EXPERIMENTAL_KLT_RELEASE_NOTES if b.get("hk_frame") == "klt"
+                            else EXPERIMENTAL_OWN_IMAGE_RELEASE_NOTES)
                 break
         if not source:
             notes.append(f"{name}: no -from_tuya entry of its image in the index, left out")
@@ -177,8 +193,7 @@ def experimental_index(index_data: list[dict], db: dict) -> tuple[list[dict], li
             groups[key] = {**source, "manufacturerName": [],
                            "minFileVersion": board["stock_min_file_version"],
                            "maxFileVersion": board["stock_max_file_version"],
-                           "releaseNotes": EXPERIMENTAL_OWN_IMAGE_RELEASE_NOTES if own_image
-                           else EXPERIMENTAL_RELEASE_NOTES}
+                           "releaseNotes": text}
             out.append(groups[key])
         groups[key]["manufacturerName"].append(board["stock_manufacturer_name"])
         notes.append(f"{name}: {board['stock_manufacturer_name']} -> {source['fileName']} "

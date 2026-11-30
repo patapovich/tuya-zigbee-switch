@@ -80,7 +80,8 @@ console.log(JSON.stringify(definitions.filter((d) => d.extend && d.model === "TS
             ext.find((x) => x.args?.name === "device_config")?.args.endpointName ?? null];
 })));
 """))
-    assert out == [[{"l1": 1, "l2": 2}, None]]
+    # the tested board's definition and the two-channel klt board's (the same stock model)
+    assert out == [[{"l1": 1, "l2": 2}, None]] * 2
 
 
 def test_mcu_version_comes_from_endpoint_1_only():
@@ -204,8 +205,9 @@ def test_the_device_db_times_are_in_ms_shown_in_seconds():
     assert units == {"fade_on_time": "s", "fade_off_time": "s", "hold_time": "s",
                      "fade_off_slow_zone": "%", "hold_slow_zone": "%"}
     # 5 ZDMS16-2 definitions x 2 channels and 6 ZDMS16-1 definitions x 1 channel, 3 times each;
-    # TS110E: 1 definition, 2 channels, 3 times; its one-channel one: 1 channel, 3 times
-    assert js.count("divisor: 1000,") == (5 * 2 + 6 * 1) * 3 + 2 * 3 + 1 * 3
+    # TS110E: 1 definition, 2 channels, 3 times; its one-channel one: 1 channel, 3 times; the
+    # klt boards: one of each
+    assert js.count("divisor: 1000,") == (5 * 2 + 6 * 1) * 3 + (2 * 3 + 1 * 3) * 2
 
 
 def test_the_custom_curve_is_17_numbers_written_as_little_endian_u16():

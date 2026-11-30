@@ -91,6 +91,9 @@ HK_DIMMER := $(shell yq -r '.$(BOARD).hk_dimmer // ""' $(DEVICE_DB_FILE))
 # A one-channel board of that family (hk_channels: 1, hk_dimmer.c HK_ONE_CHANNEL); none: both
 # channels.
 HK_CHANNELS := $(shell yq -r '.$(BOARD).hk_channels // ""' $(DEVICE_DB_FILE))
+# A board of that family with another level frame (hk_frame: klt, hk_dimmer.c HK_KLT); none: the
+# ZH-Z06 one.
+HK_FRAME := $(shell yq -r '.$(BOARD).hk_frame // ""' $(DEVICE_DB_FILE))
 FROM_STOCK_MANUFACTURER_ID := $(shell yq -r .$(BOARD).stock_manufacturer_id $(DEVICE_DB_FILE))
 FROM_STOCK_IMAGE_TYPE := $(shell yq -r .$(BOARD).stock_image_type $(DEVICE_DB_FILE))
 FIRMWARE_IMAGE_TYPE := $(shell yq -r .$(BOARD).firmware_image_type $(DEVICE_DB_FILE))
@@ -227,7 +230,7 @@ drop-old-files:
 # out, sdk.mk; the 1 MB map takes patched SDK objects), and so do the OTA file's size limit and
 # its checks: the same values as build-firmware, or the OTA files carry another link than the
 # checked one, or are checked against another map's limit.
-OTA_LINK_VARS := SECONDARY_MCU_IMAGE="$(SECONDARY_MCU_IMAGE)" DIMMER_ONLY="$(DIMMER_ONLY)" HK_DIMMER="$(HK_DIMMER)" HK_CHANNELS="$(HK_CHANNELS)" \
+OTA_LINK_VARS := SECONDARY_MCU_IMAGE="$(SECONDARY_MCU_IMAGE)" DIMMER_ONLY="$(DIMMER_ONLY)" HK_DIMMER="$(HK_DIMMER)" HK_CHANNELS="$(HK_CHANNELS)" HK_FRAME="$(HK_FRAME)" \
 	FLASH_MAP="$(FLASH_MAP)" TRANSITION="$(TRANSITION)"
 
 # Generate the OTA files: normal, from_tuya and forced, or in a TRANSITION=1 build the transition

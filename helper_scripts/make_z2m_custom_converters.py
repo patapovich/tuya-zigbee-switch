@@ -163,7 +163,7 @@ if __name__ == "__main__":
         # An experimental board is built as another board (build no) and reports that board's
         # names once converted: that board's definition is its own. Only its stock definition
         # gets OTA (stock_ota below). An experimental board with an image of its own (build
-        # yes: the one-channel TS110E) has its own names, so its own definition.
+        # yes: the one-channel TS110E, the klt boards) has its own names, so its own definition.
         if device.get("experimental") and not device.get("build", True):
             continue
 
@@ -285,6 +285,8 @@ if __name__ == "__main__":
                 "hk_dimmer": bool(device.get("hk_dimmer")),
                 # A one-channel board of that family (its HK token has three pins).
                 "hk_channels": device.get("hk_channels"),
+                # A board of that family with another dimming MCU (klt: not the ZH-Z06's HK32).
+                "hk_frame": device.get("hk_frame"),
                 # A dimmer-only build: the wall switches' own endpoints and their binding
                 # settings (DIMMER_BINDINGS).
                 "dimmer_only": bool(device.get("dimmer_only")),
