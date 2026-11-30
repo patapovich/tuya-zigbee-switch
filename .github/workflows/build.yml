@@ -50,7 +50,7 @@ jobs:
 
     - name: Install SDK and Toolchain
       run: |
-        make setup || (
+        make telink/tools/all setup_venv || (
           echo "dumping log:" &&
           cat /home/runner/work/tuya-zigbee-switch/tuya-zigbee-switch/silabs_tools/slc-cli/bin/slc-cli/configuration/*.log
         )
@@ -60,29 +60,21 @@ jobs:
         source .venv/bin/activate
         make tools/clean_z2m_index 
 
-    - name: Build for all boards
+    - name: Build the AVATTO ZDMS16-2, ZDMS16-1 and the Tuya TS110E only (fork build branch)
       run: |
         source .venv/bin/activate
-        yq -r 'to_entries | sort_by(.key)[] | "\(.key) \(.value.device_type) \(.value.build)"' device_db.yaml | while read ITER TYPE BUILD; do
-
-          if [ "$BUILD" = "no" ]; then
-            echo "Skipping $ITER as building this model is disabled in the db."
-            continue
-          fi
-  
-          echo "Building for board: $ITER (router)"
-          BOARD=$ITER DEVICE_TYPE=router make board/build || exit 1
-          echo "Checking if files were created for board: $ITER (router)"
-          ls -l bin/router/$ITER/
-
-          if [ "$TYPE" = "end_device" ]; then
-            echo "Building for board: $ITER (end_device)"
-            BOARD=${ITER} DEVICE_TYPE=end_device make board/build || exit 1
-            echo "Checking if files were created for board: $ITER (end_device)"
-            ls -l bin/end_device/${ITER}_END_DEVICE/
-          fi
+        # One image per channel count; the other ZDMS16 boards of device_db share these images
+        # through their config_str (make_z2m_ota_index.py lists their stock names). The TS110E
+        # (ZH-Z06, _TZ3210_3mpwqzuu) has its own image, on the 512 KB flash map, and so have its
+        # one-channel variant (_TZ3210_k1msuvg6 and two more names) and the two boards of the
+        # "klt" line (_TZ3210_pagajpog, _TZ3210_ngqk6jia). Those three are EXPERIMENTAL, never
+        # run on a unit: only the experimental index offers their conversion.
+        for B in MODULE_AVATTO_ZDMS16_2 MODULE_AVATTO_ZDMS16_1 MODULE_TUYA_TS110E_3MPWQZUU \
+                 MODULE_TUYA_TS110E_1CH_K1MSUVG6 MODULE_TUYA_TS110E_KLT_PAGAJPOG \
+                 MODULE_TUYA_TS110E_KLT_1CH_NGQK6JIA; do
+          BOARD=$B DEVICE_TYPE=router make board/build || exit 1
+          ls -l bin/router/$B/
         done
-
     - name: Update Z2M converters
       run: |
         source .venv/bin/activate
