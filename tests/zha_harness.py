@@ -10,6 +10,10 @@ command handling. What ZHA then shows for the module (its entities, their
 values, what a change of one sends) is what a user's Home Assistant would get
 from that firmware, less the radio.
 
+The dimming MCU behind the module is the caller's to play (bench's chip): it
+has its first contact before ZHA meets the module, as on a module that is
+paired long after its power-up, and it answers after every call ZHA makes.
+
 Not modelled: joining, the interview itself, OTA, reporting (a Configure
 Reporting is answered per attribute and kept in the log, nothing is reported),
 and the answers of commands that have one of their own (every cluster command
@@ -30,7 +34,7 @@ import time
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 from unittest.mock import AsyncMock, patch
 
 import zhaquirks
@@ -336,25 +340,51 @@ class Bench:
     proc: StubProc
     firmware: Device
     layout: dict[int, EndpointLayout]
+    settle: Callable[[], None] = field(repr=False, default=lambda: None)
+    _report_tsn: int = field(repr=False, default=0x80)
     _stack: contextlib.ExitStack = field(repr=False, default_factory=contextlib.ExitStack)
 
     def run(self, awaitable: Any) -> Any:
-        """Run a ZHA call to its end, with everything it set off."""
-        async def settle() -> Any:
+        """Run a ZHA call to its end, with everything it set off, and let the
+        dimming MCU answer what the firmware then sent it."""
+        async def done() -> Any:
             result = await awaitable
             await self.gateway.async_block_till_done()
             return result
-        return self.loop.run_until_complete(settle())
+        result = self.loop.run_until_complete(done())
+        self.settle()
+        return result
+
+    def report(self, endpoint_id: int, cluster_id: int, attribute: int) -> None:
+        """An attribute report of the firmware to ZHA, with the value the firmware has now.
+        The report itself is this harness's (it has no radio): what the firmware sends once
+        ZHA has bound the cluster and set its reporting (bridge.binds, the "report" frames)."""
+        type_id = self.layout[endpoint_id].server[cluster_id][attribute]
+        value = stub_value(type_id, self.firmware.read_zigbee_attr(endpoint_id, cluster_id, attribute))
+        cluster = self.module.device.endpoints[endpoint_id].in_clusters[cluster_id]
+        self._report_tsn = (self._report_tsn + 1) & 0xFF
+        header = f.ZCLHeader.general(tsn=self._report_tsn, command_id=f.GeneralCommand.Report_Attributes,
+                                     direction=f.Direction.Server_to_Client)
+        body = f.Attribute(attrid=attribute, value=f.TypeValue(type=type_id, value=value)).serialize()
+
+        async def deliver() -> None:
+            # Through the wire format, as a frame off the air would come.
+            hdr, args = cluster.deserialize(header.serialize() + body)
+            cluster.handle_message(hdr, args)
+            await self.gateway.async_block_till_done()
+        self.loop.run_until_complete(deliver())
 
     def entities(self, platform: str | None = None) -> list[Any]:
         return [entity for entity in self.module.platform_entities.values()
                 if platform in (None, str(entity.PLATFORM))]
 
-    def entity(self, platform: str, unique_id_end: str) -> Any:
+    def entity(self, platform: str, name: str, by: str = "unique_id") -> Any:
+        """The one entity whose unique id ends with name, or (by="translation_key")
+        whose translation key is name."""
         found = [entity for entity in self.entities(platform)
-                 if entity.unique_id.endswith(unique_id_end)]
-        assert len(found) == 1, (platform, unique_id_end,
-                                 [entity.unique_id for entity in self.entities(platform)])
+                 if (entity.translation_key == name if by == "translation_key"
+                     else entity.unique_id.endswith(name))]
+        assert len(found) == 1, (platform, name, [getattr(entity, by) for entity in self.entities(platform)])
         return found[0]
 
     def close(self) -> None:
@@ -376,15 +406,24 @@ def write_quirk(directory: Path) -> Path:
     return directory
 
 
-def bench(config: str, dp_config: str, quirks: Path, tmp_path: Path) -> Bench:
+Chip = Callable[[StubProc, Device], Callable[[], None]]
+
+
+def bench(config: str, dp_config: str, quirks: Path, tmp_path: Path, binary: Path = STUB,
+          chip: Chip | None = None) -> Bench:
     """Start the stub with a board's config and let ZHA find it as a module that
-    has just been interviewed."""
-    layout = firmware_layout(config, dp_config, tmp_path / "layout")
-    proc = StubProc(device_config=config, dp_config=dp_config or None).start()
+    has just been interviewed.
+
+    binary: the build of the stub to run (a board's own flags).
+    chip(proc, firmware): the dimming MCU. It makes its first contact with the
+    started firmware and returns what lets it answer the firmware later."""
+    layout = firmware_layout(config, dp_config, tmp_path / "layout", binary)
+    proc = StubProc(cmd=[str(binary)], device_config=config, dp_config=dp_config or None).start()
     stack = contextlib.ExitStack()
     loop = asyncio.new_event_loop()
     try:
         firmware = Device(proc)
+        settle = chip(proc, firmware) if chip else (lambda: None)
         app = _application()
         # The gateway makes its application from the radio type's class.
         stack.enter_context(patch("bellows.zigbee.application.ControllerApplication.new",
@@ -433,12 +472,13 @@ def bench(config: str, dp_config: str, quirks: Path, tmp_path: Path) -> Bench:
         proc.stop()
         loop.close()
         raise
-    return Bench(loop, gateway, module, bridge, proc, firmware, layout, stack)
+    return Bench(loop, gateway, module, bridge, proc, firmware, layout, settle, _stack=stack)
 
 
 @contextlib.contextmanager
-def running(config: str, dp_config: str, quirks: Path, tmp_path: Path) -> Iterator[Bench]:
-    made = bench(config, dp_config, quirks, tmp_path)
+def running(config: str, dp_config: str, quirks: Path, tmp_path: Path, binary: Path = STUB,
+            chip: Chip | None = None) -> Iterator[Bench]:
+    made = bench(config, dp_config, quirks, tmp_path, binary, chip)
     try:
         yield made
     finally:

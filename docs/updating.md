@@ -415,30 +415,48 @@ _Or your custom path if you changed it in `homed-zigbee.conf` file (`device/exte
 
 ### Dimmers under ZHA
 
-The dimmer builds (AVATTO ZDMS16-2 / ZDMS16-1, TS110E) are made for Zigbee2MQTT. Under ZHA,
-with the quirk file of the
+The dimmer builds (AVATTO ZDMS16-2 / ZDMS16-1, TS110E) are made for Zigbee2MQTT and tested on
+hardware with it only. Under ZHA, with the quirk file of the
 [fork's build branch](https://github.com/patapovich/tuya-zigbee-switch/tree/home-dimmer_build/zha):
 
 | | ZHA shows |
 |---|---|
 | Each channel | A light: on / off and brightness |
-| Settings of a channel | Minimum and maximum dimming level, on level, start-up level, start-up behaviour, default move rate and the wall switch type (toggle, state, momentary) |
+| A channel's settings, ZHA's own | Minimum and maximum dimming level, on level, start-up level, default move rate |
+| A channel's settings, the quirk's | Those Zigbee2MQTT has, each with the channel's number: start-up behaviour (off, on, previous), wall switch type and mode, fast press, long press from off, double tap to full, dimming curve, fade on and fade off time with their slow zones, hold time, brightness fade time, on level from the wall switch, set brightness while off, auto-off countdown, start boost, lamp compensation, bound remote like the wall switch, bound lights (the bind mode), double and triple press to bound lights and, with two channels, follow with its on and off level. On the TS110E also the start boost's level and fade and the dimming MCU's ramp |
+| Wall switch gestures | An event (`zha_event`) per gesture: its command is `single`, `double`, `triple`, `hold`, `release` or `press`, with the channel's endpoint. ZHA offers them as device triggers (first / second button), and a sensor per channel shows the last one |
 | Once for the module | Multi-press reset count, firmware update, identify |
+
+What a setting does: [Open Dimmer's features](https://github.com/patapovich/open-dimmer/blob/main/docs/FEATURES.md)
+for the AVATTO boards, [ts110e.md](ts110e.md) for the TS110E.
+
+Unlike in Zigbee2MQTT:
+
+- The fade on, fade off and hold time and the start boost's fade are in milliseconds, as the
+  firmware keeps them (Zigbee2MQTT shows seconds). The brightness fade time is in seconds
+- The two "remote like the wall switch" settings are one list (off, hold, double tap, both)
+- The settings show on every dimmer. On a ZDMS16 whose dimming MCU still has the stock
+  firmware, the ones Open Dimmer keeps do nothing (Zigbee2MQTT hides them there)
+- After a new quirk file: restart Home Assistant, then use Reconfigure on the device's page.
+  ZHA binds the gestures' cluster only then, and no gesture event comes before it
 
 Not under ZHA:
 
-- the Open Dimmer settings (dimming curve, fade and hold times, bind mode and the rest)
-- the wall switch gestures (single, double, triple, hold)
 - `mcu_flasher`, the install and update of Open Dimmer on the dimming MCU: that takes
   Zigbee2MQTT or an SWD programmer
+- the custom dimming curve's table (the curve `Custom` can be chosen, its points cannot be set)
+- the dimming MCU's version, build and health readings
 - the warning the Zigbee2MQTT converter shows for an untested name
 - a new interview after a conversion: remove the module and pair it again
 
 How this was checked: `tests/test_zha_dimmers.py` puts ZHA itself (the versions of Home
-Assistant 2026.11) in front of the firmware built for a PC, for each dimmer build, and compares
-what ZHA shows and sets with the firmware's attributes. Not on hardware: nobody has paired a
-dimmer with ZHA yet, so pairing, the update over the air and reporting are untested there.
-Reports are welcome in [open-dimmer's issues](https://github.com/patapovich/open-dimmer/issues).
+Assistant 2026.11, and the newest) in front of the firmware built for a PC, for each dimmer
+build, with a model of Open Dimmer 2.2.8 behind the AVATTO builds. Every setting is read and
+changed through ZHA and compared with the firmware's attribute and, on the AVATTO builds, with
+what the dimming MCU got; a wall switch gesture is followed to its event. Not on hardware:
+nobody has paired a dimmer with ZHA yet, so pairing, the update over the air and whether the
+reports arrive are untested there. Reports are welcome in
+[open-dimmer's issues](https://github.com/patapovich/open-dimmer/issues).
 
 [quirks]: https://github.com/romasku/tuya-zigbee-switch/tree/main/zha
 [converters]: https://github.com/romasku/tuya-zigbee-switch/tree/main/zigbee2mqtt/converters

@@ -269,6 +269,14 @@ class OwnMcu:
         elif dpid == DP_POWER_ON:
             for c in self.ch:
                 c["power_on"] = value
+        elif DP_PROFILE_BASE <= dpid < DP_PROFILE_BASE + 2 * len(PROFILE_KEYS):
+            ch, k = divmod(dpid - DP_PROFILE_BASE, len(PROFILE_KEYS))
+            # A time to 10 s, a slow zone to 100 %; past that the kept value is the answer.
+            if value <= (100 if PROFILE_KEYS[k] in ("soft_end", "hold_end") else 10000):
+                self.ch[ch][PROFILE_KEYS[k]] = value
+        elif DP_CURVE_BASE <= dpid < DP_CURVE_BASE + 2:
+            if value <= 6:                       # the custom curve is the last one
+                self.ch[dpid - DP_CURVE_BASE]["curve"] = value
         elif 1 <= dpid <= 12:
             c = self.ch[(dpid - 1) // 6]
             idx = (dpid - 1) % 6
@@ -278,9 +286,28 @@ class OwnMcu:
                     c["countdown"] = 0           # an off ends a countdown
             elif idx == 1:
                 c["level"] = min(max(value, c["min"]), c["max"])
+            elif idx == 3:
+                if value > 2:
+                    return False
+                c["switch_type"] = value
+            elif idx in (2, 4):                  # a limit: the other one and the level follow
+                key, other = ("min", "max") if idx == 2 else ("max", "min")
+                c[key] = min(max(value, 10), 1000)
+                if c["min"] > c["max"]:
+                    c[other] = c[key]
+                c["level"] = min(max(c["level"], c["min"]), c["max"])
             elif idx == 5:                       # counts only while on
                 c["countdown"] = min(value, COUNTDOWN_MAX) if c["on"] else 0
         return True
+
+    @staticmethod
+    def siblings(dpid: int) -> list[int]:
+        """dimmer_sibling_dp(): the DPs reported along with a written one. With a limit the
+        other limit and the level, which may have moved with it."""
+        if 1 <= dpid <= 12 and (dpid - 1) % 6 in (2, 4):
+            base = dpid - (dpid - 1) % 6
+            return [base + (4 if (dpid - 1) % 6 == 2 else 2), base + 1]
+        return []
 
     # ---- what the MCU sends by itself ------------------------------------
 
@@ -349,7 +376,8 @@ class OwnMcu:
         if cmd == TUYA_CMD_WRITE:
             if not self.take_write(data[0], data):
                 return []
-            return [self._report([self._dp(data[0])], passive=False)]
+            return [self._report([self._dp(dp) for dp in (data[0], *self.siblings(data[0]))],
+                                 passive=False)]
         return []
 
     def serve(self, ms: int = 0, step_ms: int = 50) -> list[int]:

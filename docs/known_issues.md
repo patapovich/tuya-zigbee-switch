@@ -12,10 +12,14 @@
   is one-way ([two updates](./updating.md#avatto-zdms16-2-two-updates-to-120))
 - The ZDMS16-1 and the `fjms2pi9` names are untested but offered by the default index; other
   TS110E names are experimental ([ts110e.md](./ts110e.md#other-names-experimental))
-- Made for Zigbee2MQTT. ZHA gets each channel as a light with min / max level, on level,
-  start-up level and behaviour and the switch type, but none of the Open Dimmer settings, no
-  wall switch gestures and no install or update of Open Dimmer; checked in software against
-  ZHA, not on hardware ([updating.md](./updating.md#dimmers-under-zha)). HOMEd gets nothing
+- Made for Zigbee2MQTT. ZHA gets each channel as a light with its settings and the wall switch
+  gestures as events, but no install or update of Open Dimmer and no custom curve table;
+  checked in software against ZHA, not on hardware
+  ([updating.md](./updating.md#dimmers-under-zha)). HOMEd gets nothing
+- The Zigbee2MQTT converter file is 1.3 MB, and Zigbee2MQTT publishes its whole text in one
+  MQTT message (`zigbee2mqtt/bridge/converters`). A broker that takes at most 1 MB per message
+  (EMQX by default) refuses it: raise the broker's limit (EMQX: `mqtt.max_packet_size`).
+  Mosquitto's default is far above it
 - Report dimmer problems in [open-dimmer's issues](https://github.com/patapovich/open-dimmer/issues), not in upstream's tracker
 
 ### Bugs

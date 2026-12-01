@@ -193,8 +193,12 @@ def generated(script: str) -> str:
 
 def test_the_zha_quirk_and_the_device_list_keep_the_aliases():
     quirk = generated("make_zha_quirk.py")
-    assert quirk.count(f'"{DB[ZDMS16_2[0]]["config_str"]}"') == len(ZDMS16_2 + FJMS2PI9)
-    assert quirk.count(f'"{DB[ZDMS16_1[0]]["config_str"]}"') == len(ZDMS16_1)
+    # (its list of configs: the dimmers' settings after it name each config once more)
+    configs = quirk[quirk.index("CONFIGS = ["):quirk.index("DIMMER_KINDS = [")]
+    assert configs.count(f'"{DB[ZDMS16_2[0]]["config_str"]}"') == len(ZDMS16_2 + FJMS2PI9)
+    assert configs.count(f'"{DB[ZDMS16_1[0]]["config_str"]}"') == len(ZDMS16_1)
+    for board in (ZDMS16_2[0], ZDMS16_1[0]):
+        assert quirk.count(f'"{DB[board]["config_str"]}": DIMMER_KINDS[') == 1
     rows = [r for r in generated("make_supported_devices.py").splitlines() if "ZDMS16-" in r]
     for name in ZDMS16_2 + ZDMS16_1 + FJMS2PI9:
         row = [r for r in rows if f"`{DB[name]['stock_manufacturer_name']}`" in r]

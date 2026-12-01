@@ -13,6 +13,69 @@ env = Environment(
     lstrip_blocks=True,
 )
 
+def dimmer_settings(device):
+    """What the quirk needs to know of a dimmer board for its settings: the kind of its dimming
+    MCU and its datapoint attributes (Basic 0xffXX on endpoint 1), as the Zigbee2MQTT converter
+    takes them from the db. None: no dimmer, or one with a factory MCU only (no settings beyond
+    ZHA's own)."""
+    channels = max((int(f[2:]) for f in device["config_str"].rstrip(";").split(";")[2:]
+                    if f[:2] == "DM"), default=0)
+    own_mcu, hk = bool(device.get("secondary_mcu_image")), bool(device.get("hk_dimmer"))
+    if not channels or not (own_mcu or hk):
+        return None
+    datapoints = []
+    for dp in device.get("dp_attributes") or []:
+        if not dp.get("dimmer"):
+            continue
+        entry = {"attr": int("ff" + dp["attr"], 16), "name": dp["name"], "dimmer": dp["dimmer"]}
+        if dp["type"] == "E":
+            assert dp["name"] == "dimming_curve", dp       # the one list the quirk has an enum for
+            entry["curve"] = dict(sorted(dp["values"].items(), key=lambda item: item[1]))
+        elif dp["type"] == "V":
+            # The attribute's own unit: a time in ms (the converter shows s), else as it is.
+            divisor = dp.get("divisor") or 1
+            entry.update(min=dp["min"], max=dp["max"],
+                         step=round((dp.get("step") or 1 / divisor) * divisor),
+                         unit={("s", 1000): "ms"}.get((dp.get("unit"), divisor), dp.get("unit")))
+            assert divisor in (1, 1000) and (divisor == 1 or dp.get("unit") == "s"), dp
+        else:
+            raise ValueError(f"dimmer datapoint of type {dp['type']}: {dp['name']}")
+        datapoints.append(entry)
+    if hk:
+        # The virtual MCU's slow zones: Basic attributes of the module itself, per channel
+        # (0xff3c / 0xff3d the fade off's, 0xff3e / 0xff3f the hold's).
+        for dimmer in range(1, channels + 1):
+            for name, first in (("fade_off_slow_zone", 0xff3c), ("hold_slow_zone", 0xff3e)):
+                datapoints.append({"attr": first + dimmer - 1, "name": name, "dimmer": dimmer,
+                                   "min": 0, "max": 100, "step": 1, "unit": "%"})
+    return {
+        "hk": hk,                                         # the TS110E's virtual MCU
+        # Bound remotes like the wall switch: the builds with room (src/telink/Makefile).
+        "remote": hk or device.get("flash_map") == "1M",
+        "bindings": bool(device.get("dimmer_only")),      # the wall switch's own endpoints
+        "datapoints": datapoints,
+    }
+
+
+def python_source(kinds, dimmers):
+    """DIMMER_KINDS and DIMMERS of the quirk file: the distinct settings, and which one each
+    config has."""
+    lines = ["DIMMER_KINDS = ["]
+    for kind in kinds:
+        flags = ", ".join(f'"{key}": {kind[key]}' for key in ("hk", "remote", "bindings"))
+        lines.append(f"    {{{flags}, \"datapoints\": [")
+        for dp in kind["datapoints"]:
+            fields = [f'"attr": 0x{dp["attr"]:04x}', f'"name": "{dp["name"]}"', f'"dimmer": {dp["dimmer"]}']
+            fields += (['"curve": True'] if "curve" in dp else
+                       [f'"min": {dp["min"]}', f'"max": {dp["max"]}', f'"step": {dp["step"]}',
+                        f'"unit": {dp["unit"]!r}'.replace("'", '"')])
+            lines.append(f"        {{{', '.join(fields)}}},")
+        lines.append("    ]},")
+    lines += ["]", "", "DIMMERS = {"]
+    lines += [f'    "{config}": DIMMER_KINDS[{kind}],' for config, kind in dimmers.items()]
+    return "\n".join(lines + ["}"])
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="Create ZHA quirk for custom devices",
@@ -28,6 +91,7 @@ if __name__ == "__main__":
     db = yaml.safe_load(db_str)
 
     configs = []
+    kinds, dimmers = [], {}
 
     for device in db.values():
         
@@ -53,11 +117,23 @@ if __name__ == "__main__":
                 new_fields[0] = mf
                 new_fields[1] = zb
                 configs.append(";".join(new_fields))
+                settings = dimmer_settings(device)
+                if settings:
+                    if settings not in kinds:
+                        kinds.append(settings)
+                    dimmers[configs[-1]] = kinds.index(settings)
 
+    # One dimming curve list for all boards: the quirk has one enum for it.
+    curves = [dp["curve"] for kind in kinds for dp in kind["datapoints"] if "curve" in dp]
+    assert all(curve == curves[0] for curve in curves), curves
 
     template = env.get_template("zha_quirk.py.jinja")
 
-    print(template.render(configs=configs))
+    print(template.render(
+        configs=configs,
+        dimmers=python_source(kinds, dimmers),
+        dimming_curve=curves[0] if curves else {},
+    ))
 
     exit(0)
 

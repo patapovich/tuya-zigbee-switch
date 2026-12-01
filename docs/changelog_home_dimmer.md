@@ -22,6 +22,13 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
 - What ZHA gets from a dimmer is now tested with ZHA itself in front of the firmware built
   for a PC, for every dimmer build, and listed in
   [updating.md](updating.md#dimmers-under-zha). Not tested on hardware.
+- ZHA quirk: the dimmers' settings (Open Dimmer's on the AVATTO boards, the module's own on
+  the TS110E) are now settings in ZHA too, the wall switch gestures are events and device
+  triggers, and the start-up behaviour list no longer offers a toggle (a dimmer has none).
+  Not there: `mcu_flasher` and the custom curve's table. After the new quirk file, restart
+  Home Assistant and use Reconfigure on the device.
+- Docs: the Zigbee2MQTT converter file is over 1 MB, which a broker with a 1 MB message limit
+  (EMQX by default) refuses ([known issues](known_issues.md)).
 
 ## 1.2.0-7005a5d0 (2026-12-01), carries Open Dimmer 2.2.8
 
