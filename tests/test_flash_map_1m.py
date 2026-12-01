@@ -302,6 +302,7 @@ def test_the_size_limit_of_each_kind(overrides, limit):
 def test_the_from_tuya_file_gets_its_checks(overrides, arg):
     """from_tuya: the conversion's places; a normal 1 MB-map file: where it is staged over the
     512 KB map's NV (make_ota.py --slots-over-512k)."""
+    need_tc32()     # the dry run stops at the SDK's objects without the SDK (CI's test jobs)
     out = telink_make("-n", "ota", **BOARD_KINDS["zdms16_2"], OTA_FILE="x.zigbee",
                       OTA_IMAGE_TYPE="1", **overrides)
     line = " ".join(out.stdout[out.stdout.index("make_ota.py create-ota"):].split())
