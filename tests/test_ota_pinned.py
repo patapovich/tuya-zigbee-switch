@@ -235,12 +235,15 @@ def test_build_yml_merges_after_the_builds_and_tells_the_release_step():
     steps = wf["jobs"]["build"]["steps"]
     names = [s.get("name") for s in steps]
     merge_at = names.index("Merge the pinned OTA entries")
-    assert names.index("Clear out index files") < names.index("Build for all boards") < merge_at
+    # the build step: home-dimmer's, or on home-dimmer_build the one fork-ci puts in its place
+    build_at = next(i for i, n in enumerate(names)
+                    if n == "Build for all boards" or str(n).endswith("(fork build branch)"))
+    assert names.index("Clear out index files") < build_at < merge_at
     assert merge_at < names.index("Commit changes") < names.index("Publish OTA images as release assets")
     assert "make tools/merge_pinned_ota_index" in steps[merge_at]["run"]
     # not next to the build step, which the fork-ci commit replaces on the build branch (its
     # cherry-pick would conflict): right before the commit
-    assert merge_at > names.index("Build for all boards") + 1
+    assert merge_at > build_at + 1
     assert names[merge_at + 1] == "Commit changes"
     publish = steps[names.index("Publish OTA images as release assets")]["run"]
     assert ("PINNED=(--pinned zigbee2mqtt/ota/pinned_router.json "

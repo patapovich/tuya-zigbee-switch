@@ -646,7 +646,10 @@ def test_the_transition_is_pinned_only_from_home_dimmer_not_its_build_branch(boa
     wf.write_text("    - name: Build ZDMS16-2 only (fork build branch)\n")
     res, _ = run_board_mk(board_dir, ["update-indexes"], ZDMS16_2[0], TRANSITION="1", **PIN)
     assert res.returncode != 0 and "only from a commit of home-dimmer" in res.stdout
-    wf.write_text((ROOT / ".github" / "workflows" / "build.yml").read_text())
+    # home-dimmer's own build.yml passes. On home-dimmer_build this tree's is fork-ci's: with its
+    # build step named as home-dimmer names it.
+    real = (ROOT / ".github" / "workflows" / "build.yml").read_text()
+    wf.write_text(re.sub(r"- name: .*\(fork build branch\)", "- name: Build for all boards", real))
     res, _ = run_board_mk(board_dir, ["update-indexes"], ZDMS16_2[0], TRANSITION="1", **PIN)
     assert res.returncode == 0, res.stdout + res.stderr
 
