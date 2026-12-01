@@ -52,7 +52,10 @@ def test_counts_per_board_plain_names_are_the_zdms16_2():
     assert (tot["updates"], tot["conversions"], tot["forced"]) == (7, 4, 1)
     assert (tot["zdms16_1_updates"], tot["zdms16_1_conversions"], tot["zdms16_1_forced"]) == (0, 1, 0)
     page = od.page("o/r", rows, tot, "2026-11-27 00:00")
-    assert "| Conversions | 4 | 1 | 0 | 0 | 0 | 0 |" in page
+    assert "| Board | Updates | Conversions | Forced |" in page     # a row per board
+    assert "| ZDMS16-2 | 7 | 4 | 1 |" in page
+    assert "| ZDMS16-1 (untested board) | 0 | 1 | 0 |" in page
+    assert "| TS110E 2-gang | 0 | 0 | 0 |" in page
     assert "| 2.2.8 | 5 | 3 | 0 | 0 / 1 / 0 |" in page     # the new build, with the ZDMS16-1's counts
     assert "| 2.2.6 | 2 | 1 | 1 | - |" in page              # an old build: no ZDMS16-1 images
     assert "## TS110E builds" not in page                     # no TS110E release yet: no empty table
@@ -68,17 +71,23 @@ def test_ts110e_releases_are_counted_per_board_and_shown_as_one_row_per_build():
     assert (tot["ts110e_klt_1ch_updates"], tot["ts110e_klt_1ch_conversions"]) == (7, 1)
     assert sum(tot.values()) == 4 + 7 + 2 + 3 + 8             # the release of another tag is not counted
     page = od.page("o/r", rows, tot, "2026-12-01 02:00")
-    assert "| Updates | 2 | 0 | 1 | 0 | 0 | 7 |" in page
-    assert "| Conversions | 1 | 0 | 6 | 2 | 3 | 1 |" in page
-    row = [line for line in page.splitlines() if line.startswith("| 1.2.0-dddddddd |")]
-    assert row == ["| 1.2.0-dddddddd | 2026-12-01 | [1 / 6 / 0](https://github.com/o/r/releases/tag/ts110e-3mpwqzuu-1.2.0-dddddddd) | "
-                   "[0 / 2 / 0](https://github.com/o/r/releases/tag/ts110e-1ch-1.2.0-dddddddd) | "
-                   "[0 / 3 / 0](https://github.com/o/r/releases/tag/ts110e-klt-1.2.0-dddddddd) | "
-                   "[7 / 1 / 0](https://github.com/o/r/releases/tag/ts110e-klt-1.2.0-dddddddd) |"]
+    for line in ("| ZDMS16-2 | 2 | 1 | 1 |", "| TS110E 2-gang | 1 | 6 | 0 |", "| TS110E 1-gang (experimental) | 0 | 2 | 0 |",
+                 "| TS110E klt 2-gang (experimental) | 0 | 3 | 0 |", "| TS110E klt 1-gang (experimental) | 7 | 1 | 0 |"):
+        assert line in page
+    # the build's table: a row per board, the build and its date in the first row only
+    table = page.split("## TS110E builds")[1].split("## Notes")[0].splitlines()
+    rel = "https://github.com/o/r/releases/tag"
+    assert [line for line in table if line.startswith("| ") and "](" in line] == [
+        f"| 1.2.0-dddddddd | 2026-12-01 | [TS110E 2-gang]({rel}/ts110e-3mpwqzuu-1.2.0-dddddddd) | 1 | 6 | 0 |",
+        f"| | | [TS110E 1-gang (experimental)]({rel}/ts110e-1ch-1.2.0-dddddddd) | 0 | 2 | 0 |",
+        f"| | | [TS110E klt 2-gang (experimental)]({rel}/ts110e-klt-1.2.0-dddddddd) | 0 | 3 | 0 |",
+        f"| | | [TS110E klt 1-gang (experimental)]({rel}/ts110e-klt-1.2.0-dddddddd) | 7 | 1 | 0 |"]
+    assert "| Build | Released | Board | Updates | Conversions | Forced |" in table
     assert "1.2.0-dddddddd" not in page.split("## TS110E builds")[0].split("## Per build")[1]   # not a ZDMS16 row
-    # a build with the two-gang image only: the other boards show -
+    # a build with the two-gang image only: one row
     page = od.page("o/r", od.builds([TS]), od.totals(od.builds([TS])), "2026-12-01 02:00")
-    assert page.splitlines()[[i for i, s in enumerate(page.splitlines()) if s.startswith("| 1.2.0-dddddddd |")][0]].endswith(" | - | - | - |")
+    assert [line for line in page.split("## TS110E builds")[1].splitlines() if "](" in line] == [
+        f"| 1.2.0-dddddddd | 2026-12-01 | [TS110E 2-gang]({rel}/ts110e-3mpwqzuu-1.2.0-dddddddd) | 1 | 6 | 0 |"]
 
 
 def test_the_transition_build_is_a_zdms16_2_row_of_its_own():

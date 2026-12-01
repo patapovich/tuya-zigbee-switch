@@ -6,7 +6,8 @@ ts110e-1ch-<build>, ts110e-klt-<build>) and points the public Zigbee2MQTT OTA in
 their assets, so GitHub's download_count of an asset = the downloads of that image.
 This writes, into the checkout of the ota-downloads branch:
 
-- README.md: totals per board, a table per build of the AVATTO ZDMS16 and one of the TS110E;
+- README.md: totals (a row per board), a table per build of the AVATTO ZDMS16 and one of the
+  TS110E (a row per board of a build);
 - history.csv: one row (UTC time, totals) whenever a total changed: the ZDMS16-2's in the first
   columns (as since the start), then the other boards' in the order of BOARDS (a new board's
   columns go last; older rows get 0 there).
@@ -156,11 +157,10 @@ def page(repo: str, rows: list[dict], tot: dict[str, int], as_of: str) -> str:
         "- **Conversions**: the `-from_tuya` image, a module converted from the Tuya stock firmware.",
         "- **Forced**: the `-forced` image of the force index.",
         "",
-        "| | " + " | ".join(h for _, _, h in BOARDS.values()) + " |",
-        "|---|" + "---:|" * len(BOARDS),
+        "| Board | " + " | ".join(k.capitalize() for k in KINDS) + " |",
+        "|---|" + "---:|" * len(KINDS),
     ] + [
-        f"| {k.capitalize()} | " + " | ".join(str(tot[cols(b)[i]]) for b in BOARDS) + " |"
-        for i, k in enumerate(KINDS)
+        f"| {BOARDS[b][2]} | " + " | ".join(str(tot[c]) for c in cols(b)) + " |" for b in BOARDS
     ] + [
         "",
         "The TS110E 2-gang image is also the one the experimental 2-gang names get. A ZDMS16-2 on a",
@@ -185,27 +185,35 @@ def page(repo: str, rows: list[dict], tot: dict[str, int], as_of: str) -> str:
         what = " (1 MB transition)" if row["transition"] else ""
         out.append(f"| [{row['build']}]({base}/releases/tag/{row['tag']}){what} | {row['date']} | "
                    f"{row['carries'] or '-'} | {row['updates']} | {row['conversions']} | {row['forced']} | {one} |")
-    # the TS110E releases of one build, as one row
+    # the TS110E releases of one build: a row per board, the build and its date in the first one
     ts: dict[str, dict] = {}
     for row in rows:
         if row["prefix"] != ZDMS:
-            t = ts.setdefault(row["build"], {"date": row["date"], "cells": {}})
+            t = ts.setdefault(row["build"], {"date": row["date"], "boards": {}})
             t["date"] = min(t["date"], row["date"])
             for b in row["boards"]:
-                t["cells"][b] = f"[{counts(row, b)}]({base}/releases/tag/{row['tag']})"
+                t["boards"][b] = row
     if ts:
         out += [
             "",
             "## TS110E builds",
             "",
-            "Per board: updates / conversions / forced (the link is the release), `-` for a build",
-            "without that image. The TS110E keeps its factory dimming MCU: no Open Dimmer in these.",
+            "A row per board of a build (its name links to the release); a board without an image",
+            "in a build has no row. The TS110E keeps its factory dimming MCU: no Open Dimmer in",
+            "these.",
             "",
-            "| Build | Released | " + " | ".join(BOARDS[b][2] for b in TS110E) + " |",
-            "|---|---|" + "---:|" * len(TS110E),
+            "| Build | Released | Board | " + " | ".join(k.capitalize() for k in KINDS) + " |",
+            "|---|---|---|" + "---:|" * len(KINDS),
         ]
         for build, t in ts.items():   # rows are newest first, so are the builds
-            out.append(f"| {build} | {t['date']} | " + " | ".join(t["cells"].get(b, "-") for b in TS110E) + " |")
+            head = f"| {build} | {t['date']} |"
+            for b in TS110E:
+                row = t["boards"].get(b)
+                if row is None:
+                    continue
+                out.append(f"{head} [{BOARDS[b][2]}]({base}/releases/tag/{row['tag']}) | "
+                           + " | ".join(str(row[c]) for c in cols(b)) + " |")
+                head = "| | |"
     if NOTES:
         out += ["", "## Notes", ""] + [f"- {n}" for n in NOTES]
     return "\n".join(out) + "\n"
