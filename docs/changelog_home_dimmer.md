@@ -14,6 +14,8 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
 
 ## Next
 
+## 1.2.0-0db0bef9 (2026-12-01), carries Open Dimmer 2.2.8
+
 - No firmware change. Zigbee2MQTT converter: a ZDMS16 module on a build before 1.2.0 shows
   **Flash size** (`flash_size`, diagnostic) on its page: the check before the update to
   1.2.0, which needs 1 MB (`512 KB: do not update to 1.2.0` otherwise). Zigbee2MQTT reads it
