@@ -11,11 +11,14 @@ files.
 - **Conversions**: the `-from_tuya` image, a module converted from the Tuya stock firmware.
 - **Forced**: the `-forced` image of the force index.
 
-| | ZDMS16-2 | ZDMS16-1 (untested board) | TS110E 2-gang | TS110E 1-gang (experimental) | TS110E klt 2-gang (experimental) | TS110E klt 1-gang (experimental) |
-|---|---:|---:|---:|---:|---:|---:|
-| Updates | 14 | 0 | 0 | 0 | 0 | 0 |
-| Conversions | 11 | 0 | 0 | 0 | 0 | 0 |
-| Forced | 7 | 0 | 0 | 0 | 0 | 0 |
+| Board | Updates | Conversions | Forced |
+|---|---:|---:|---:|
+| ZDMS16-2 | 14 | 11 | 7 |
+| ZDMS16-1 (untested board) | 0 | 0 | 0 |
+| TS110E 2-gang | 0 | 0 | 0 |
+| TS110E 1-gang (experimental) | 0 | 0 | 0 |
+| TS110E klt 2-gang (experimental) | 0 | 0 | 0 |
+| TS110E klt 1-gang (experimental) | 0 | 0 | 0 |
 
 The TS110E 2-gang image is also the one the experimental 2-gang names get. A ZDMS16-2 on a
 build older than 1.2.0 downloads two images on its way to 1.2.0: the 1 MB flash map's
