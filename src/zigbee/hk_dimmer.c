@@ -59,9 +59,9 @@
  * channel's are not in use), so a channel 1 of either build is the same to the module and to a
  * hub. */
 #ifdef HK_ONE_CHANNEL
-#define HK_ACTIVE            1
+#define HK_ACTIVE    1
 #else
-#define HK_ACTIVE            HK_CHANNELS
+#define HK_ACTIVE    HK_CHANNELS
 #endif
 
 /* HK_KLT (device_db hk_frame: klt): the boards of Tuya's "klt" TS110E firmware line
@@ -531,10 +531,10 @@ static uint8_t  g_out[512];
 static uint16_t g_out_len;
 static uint16_t g_seq;
 
-static uint8_t  g_started;
-static uint8_t  g_warm;          /* this start was a reset of the module alone */
+static uint8_t g_started;
+static uint8_t g_warm;           /* this start was a reset of the module alone */
 #ifndef HK_KLT
-static uint8_t  g_range_due;
+static uint8_t g_range_due;
 #endif
 static uint32_t g_last_frame_ms;
 static uint8_t  g_next_ch;
@@ -1353,6 +1353,7 @@ static uint8_t hk_send_level(uint8_t ch, uint8_t level, uint16_t ramp) {
 }
 
 #ifdef HK_KLT
+
 /* The klt boards: no range command (their stock firmware has none; min / max are done in the
  * module there too). */
 #elif defined(HK_ONE_CHANNEL)
