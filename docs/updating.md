@@ -24,18 +24,23 @@ This page describes **converting** and **updating** supported devices **wireless
 
 **Original fw ➡ custom fw** update steps (only Telink devices):  
 
-> [!CAUTION]  
-> **Dimmers (this fork's builds): untested names are offered like any other update.** With the
-> fork's index and converter, Zigbee2MQTT and Home Assistant also offer the conversion to stock
-> AVATTO ZDMS16-1 modules (`_TZE284_nqqylykc`, `_TZE204_nqqylykc`, `_TZE204_5cuocqty`,
-> `_TZE204_huu3td85`, `_TZE284_huu3td85`, `_TZE204_2cyb66xl`) and to the ZDMS16-2 names
-> `_TZE204_fjms2pi9` / `_TZE284_fjms2pi9` (stock `appVersion` 74..78). No unit of these names
-> has been converted, and the conversion is one-way. The warning is only in the update's
-> release notes: Zigbee2MQTT 2.8 or newer shows it in the update dialog, older versions only
-> log it, Home Assistant never shows it. Do not update every device at once with such a module
-> in the network, and read [other-boards.md](https://github.com/patapovich/open-dimmer/blob/main/docs/other-boards.md) first.  
-> From 1.2.0 the ZDMS16 builds need a Zigbee module with 1 MB of flash (every ZDMS16-2 opened
-> so far has one): on a 512 KB module the firmware does not start.
+> [!WARNING]  
+> **Dimmers (this fork's builds): untested names are offered the conversion like any other
+> update.** With the fork's index and converter, Zigbee2MQTT and Home Assistant also offer the
+> conversion to stock AVATTO ZDMS16-1 modules (`_TZE284_nqqylykc`, `_TZE204_nqqylykc`,
+> `_TZE204_5cuocqty`, `_TZE204_huu3td85`, `_TZE284_huu3td85`, `_TZE204_2cyb66xl`) and to the
+> ZDMS16-2 names `_TZE204_fjms2pi9` / `_TZE284_fjms2pi9` (stock `appVersion` 74..78). No unit of
+> these names has been converted, and the conversion is one-way. The warning is only in the
+> update's release notes: Zigbee2MQTT 2.8 or newer shows it in the update dialog, older
+> versions only log it, Home Assistant never shows it. With such a module in the network, do
+> not update every device at once, and read
+> [INSTALL-ZDMS16-UNTESTED.md](https://github.com/patapovich/open-dimmer/blob/main/docs/INSTALL-ZDMS16-UNTESTED.md)
+> first.
+
+> [!IMPORTANT]  
+> **From 1.2.0 the ZDMS16 builds need a Zigbee module with 1 MB of flash.** Every ZDMS16-2 seen
+> so far has one. On a 512 KB module the firmware hangs at its first start-up, and only a wired
+> flash brings the module back.
 
 1. Find your device on [supported_devices.md](./supported_devices.md)
 2. Read [known_issues.md](./known_issues.md)
@@ -51,19 +56,21 @@ This page describes **converting** and **updating** supported devices **wireless
   Progress bar may get stuck at 100% - it's ok
 
 > [!CAUTION]  
-> **No power cut in the minutes after the transfer.** When the download ends, the device
-> restarts and the original firmware's boot loader (Tuya's) copies the new image into place.
-> A power cut during that copy can make this boot loader write over the module's whole 1 MB
-> flash: its identity (MAC address), radio calibration and keys too. The module is then lost,
-> and only a wired flash can bring it back, if at all (the identity and calibration only from
-> a dump of that same module). Keep the circuit on until the device shows up again (step 11):
-> do not switch the breaker off, do not work on the mains, and do not convert during a
-> thunderstorm. Found in the boot loader of the AVATTO ZDMS16-2 and the TS110E dimmer modules
+> **No power cut from the start of the update until the device is back.** When the download
+> ends, the device restarts and the original firmware's bootloader (Tuya's) copies the new
+> image into place. A power cut during that copy can make this bootloader write over the
+> module's whole 1 MB flash: its identity (MAC address), radio calibration and keys too. The
+> module is then lost, and only a wired flash can bring it back, if at all (the identity and
+> calibration only from a dump of that same module). Keep the circuit on until the device shows
+> up again (step 11; a TS110E about 15 s after the transfer, a ZDMS16-2 up to ~6 minutes): do
+> not switch the breaker off, do not work on the mains, and do not convert during a
+> thunderstorm. Found in the bootloader of the AVATTO ZDMS16-2 and the TS110E dimmer modules
 > (the same one); other Tuya Telink modules may have it too.
 
 11. **Permit join** when it's done (LED blinks if mapped correctly)  
-  ⤷ the dimmers (ZDMS16-2, TS110E) keep the stock firmware's network and come back on their own:
-  Permit join only if the LED blinks  
+  ⤷ the dimmers keep the stock firmware's network and come back on their own: a TS110E about
+  15 s after the transfer (Permit join only if its LED blinks), a ZDMS16-2 after up to
+  ~6 minutes (Permit join only if it is still missing ~10 minutes after the transfer)  
 12. **Interview** the device **`i`**  
   ⤷ option missing from ZHA, remove and re-pair if needed  
 13. **Reconfigure** the device **`🗘`** 
@@ -87,7 +94,8 @@ This page describes **converting** and **updating** supported devices **wireless
 7. **Check** for updates (blue cloud button) 
 8. **Start** the update (red download button) 
 9. **Re-download** the custom [# Quirks / Converters / Extensions](#quirks--converters--extensions) and restart ZHA / Z2M  
-  (TS110E: before the update, see [ts110e.md](./ts110e.md#later-updates))
+  (dimmers: do this before step 7; a normal dimmer update then needs only the Reconfigure of
+  step 11, no Interview)
 10. **Interview** the device **`i`**  
 ⤷ option missing from ZHA, remove and re-pair if needed  
 (updates endpoints, clusters and identifiers)
@@ -105,26 +113,13 @@ From 1.2.0 the ZDMS16-2's firmware lays the module's flash out in a new way (the
 (1.1.3-...) gets there with **two updates**. It stays in the network and keeps its bindings,
 scenes, groups and settings: no pairing again.
 
-1. Do steps 1-8 above. The update that is offered first is the **transition build**
-   (`...-to1m.zigbee`, shown as `1.2.0-ebfc1d3d`).
-2. When the device is back, **Check** for updates again: now the current build is offered.
-   **Start** it.
-3. Do steps 9-12 above (the converter, interview, reconfigure). **Take the converter from the
-   fork's build branch**, not from upstream's main: [`switch_custom.js`](https://github.com/patapovich/tuya-zigbee-switch/tree/home-dimmer_build/zigbee2mqtt/converters).
-   Upstream's file has no dimmer definitions: with it Zigbee2MQTT shows the module as
-   unsupported, and Home Assistant deletes and re-creates its entities.
-
 What to know before you start:
 
 - **It is one way.** A build before 1.2.0 cannot be installed over the air after the first
   update; going back takes a wired flash ([flashing/](./flashing/)).
 - **The module needs 1 MB of flash.** Every ZDMS16-2 seen so far has it. On a 512 KB module the
-  first update does not start up, and only a wired flash brings the module back. To check before
-  you start: read attribute `65365` (0xff55) of `genBasic`, endpoint 1, as described below for
-  `65376`. The third byte must be `20` (0x14, 1 MB), as in `[1,0,20,...]`. With `19` (0x13,
-  512 KB) do not update, and please
-  [open an issue](https://github.com/patapovich/open-dimmer/issues). The attribute came with
-  1.1.3-d903f5ea: an older build cannot answer the read, and there is no check on it.
+  firmware hangs at its first start-up after the first update, and only a wired flash brings
+  the module back. The check is step 2.
 - **Do not skip the transition build** by setting the new image type with an `i47123` token in
   `device_config`: the 1.2.0 image then starts empty, without the network and the settings.
 - **Do the second update soon.** The transition build is only the step between: it has no
@@ -135,23 +130,53 @@ What to know before you start:
   again, the module copies its network, bindings and settings into the new layout, checks the
   copy and only then erases the old one. A power cut in the middle is safe: it tries again at
   the next start-up.
-- **To check the result**, read attribute `65376` (0xff60) of cluster `genBasic`, endpoint 1 (in
-  Zigbee2MQTT: the device's Dev console, or publish
-  `{"read":{"cluster":"genBasic","attributes":[65376]}}` to `zigbee2mqtt/<device name>/set`; the
-  answer comes in Zigbee2MQTT's log as `Read result of 'genBasic'`). The answer is a list of bytes. The second byte is
-  what this start-up did (`1`: it copied the old layout's data, `0`: nothing left to do, `4`: it
-  finished the clean-up) and the third what the module runs on (`1`: the data copied from the
-  old layout). Right after the first update a good answer looks like
-  `[1,1,1,1,207,22,0,0,5,67,0]`, later like `[1,0,1,1,0,0,0,0,4,0,0]`. A third byte of `3` or `4`
-  means the copy failed for good (after 8 and 10 attempts) and the module started without its
-  network (`3`: with its settings, `4`: empty): pair it again.
 - A module that runs the **stock firmware** is converted with one update, as before
   ([Conversion](#conversion)).
 - The **TS110E** dimmer module keeps its layout: one update, as always.
-- **Open Dimmer 2.2.8 needs the dimming MCU's bootloader v3.** A module whose MCU was installed
-  with a build before 1.1.3-d903f5ea has v2 and keeps its Open Dimmer version until the
+- **Open Dimmer 2.2.8 needs the dimming MCU's bootloader v3.** A module whose Open Dimmer was
+  installed by a build before 1.1.3-d903f5ea has v2 and keeps its Open Dimmer version until the
   `update_bootloader` job has run (after the second update, over the two wires):
   [Open Dimmer, bootloader v3](https://github.com/patapovich/open-dimmer/blob/main/docs/UPDATING.md#bootloader-v3-for-228).
+
+The steps:
+
+1. **Download the converter again** and restart Zigbee2MQTT. Take it from the fork's build
+   branch, not from upstream's main:
+   [`switch_custom.js`](https://github.com/patapovich/tuya-zigbee-switch/tree/home-dimmer_build/zigbee2mqtt/converters).
+   Upstream's file has no dimmer definitions: with it Zigbee2MQTT shows the module as
+   unsupported, and Home Assistant deletes and re-creates its entities.
+2. **Check the flash size.** Read attribute `65365` (0xff55) of `genBasic`
+   ([how](#reading-an-attribute-of-genbasic)). The third byte must be `20` (0x14, 1 MB), as in
+   `[1,0,20,...]`. With `19` (0x13, 512 KB) do not update, and please
+   [open an issue](https://github.com/patapovich/open-dimmer/issues). The attribute came with
+   1.1.3-d903f5ea: an older build cannot answer the read, and there is no check on it.
+3. **Update** (steps 1-8 above). The update that is offered first is the **transition build**
+   (`...-to1m.zigbee`, shown as `1.2.0-ebfc1d3d`).
+4. **Update again.** When the device is back, **Check** for updates again: now the current
+   build is offered. **Start** it.
+5. **Interview**, then **Reconfigure** the device (steps 10-11 above).
+
+To check the move afterwards, read attribute `65376` (0xff60) of `genBasic`
+([how](#reading-an-attribute-of-genbasic)):
+
+| Byte | Value | Meaning |
+| --- | --- | --- |
+| 2nd: what this start-up did | `1` | it copied the old layout's data |
+| | `0` | nothing left to do |
+| | `4` | it finished the clean-up |
+| 3rd: what the module runs on | `1` | the data copied from the old layout |
+| | `3` | the copy failed for good (after 8 attempts): the module started without its network, with its settings. Pair it again |
+| | `4` | the copy failed for good (after 10 attempts): the module started empty. Pair it again |
+
+Right after the first update a good answer looks like `[1,1,1,1,207,22,0,0,5,67,0]`, later like
+`[1,0,1,1,0,0,0,0,4,0,0]`.
+
+#### Reading an attribute of genBasic
+
+In Zigbee2MQTT, on endpoint 1: use the device's Dev console, or publish
+`{"read":{"cluster":"genBasic","attributes":[65376]}}` (with the attribute's number) to
+`zigbee2mqtt/<device name>/set`. The answer comes in Zigbee2MQTT's log as
+`Read result of 'genBasic'`. It is a list of bytes.
 
 What was tested before 1.2.0 went out, and what was not:
 
@@ -167,16 +192,19 @@ What was tested before 1.2.0 went out, and what was not:
 - **A conversion from the stock firmware** on the new layout: on one bench module to which Tuya's
   firmware had been written back by wire. The conversion, the first start-up and the take-over
   of the stock firmware's network worked. That module's stock firmware ran on an old network
-  record, so its trust centre link key was out of date: the key of a live stock pairing carried
-  over has only been seen on builds before 1.2.0.
+  record, so its trust centre link key was out of date. The carry-over of a live stock
+  pairing's link key has so far been confirmed only on builds before 1.2.0: if a converted
+  module is still missing ~10 minutes after the transfer, Permit join.
 - **The dimming MCU's install over the two wires** on 1.2.0: on a read-protected MCU with a
-  stand-in for the factory firmware (a factory MCU cannot be copied), and the bootloader update
-  from v2 to v3 with the public build's own v2 and Open Dimmer 2.2.6.
+  stand-in for the stock firmware (a read-protected MCU's stock firmware cannot be copied), and
+  the bootloader update from v2 to v3 with the public build's own v2 and Open Dimmer 2.2.6.
 - **A sleepy remote joining through** a module on 1.2.0.
-- **Not tested:** no unit has been converted of the untested names (ZDMS16-1 and `fjms2pi9`:
-  offered by the default index, with a warning) or of the experimental TS110E names (offered
-  only by the experimental index); and a module with 512 KB of flash (none has been seen: the
-  new layout does not start on one).
+- **Not tested:**
+  - A conversion of an untested name (ZDMS16-1 and `fjms2pi9`: offered by the default index,
+    with a warning) or of an experimental TS110E name (offered only by the experimental
+    index). No unit of them has been converted.
+  - A module with 512 KB of flash. None has been seen; the new layout hangs at its first
+    start-up on one.
 
 # OTA index
 
@@ -305,14 +333,17 @@ https://raw.githubusercontent.com/patapovich/tuya-zigbee-switch/home-dimmer_buil
 - Router builds only. `index_router-FORCE.json` next to it is for modules that already run the
   custom firmware.
 - `index_router-EXPERIMENTAL.json`: the same plus the conversions for TS110E names nobody has
-  converted ([ts110e.md](./ts110e.md#other-names-experimental)). Not for normal use.
+  converted ([ts110e.md](./ts110e.md#other-names-experimental)). Not for normal use: set the
+  default index back after a conversion.
 - The converter comes from the same branch: [`switch_custom.js`](https://github.com/patapovich/tuya-zigbee-switch/tree/home-dimmer_build/zigbee2mqtt/converters).
   The files on upstream's main do not know the dimmers.
 - Zigbee2MQTT takes one override index, and this one lists only the dimmers: with other devices
   of this firmware in the network, merge it with upstream's into one local file
   ([how](https://github.com/patapovich/open-dimmer/blob/main/docs/INSTALL-ZDMS16-2.md#other-tuya-zigbee-switch-devices)).
-- The whole way from the stock firmware: AVATTO ZDMS16-2 (conversion, the two wires, Open
-  Dimmer): [Open Dimmer INSTALL-ZDMS16-2.md](https://github.com/patapovich/open-dimmer/blob/main/docs/INSTALL-ZDMS16-2.md). TS110E: [ts110e.md](./ts110e.md).
+- The install guides, from the stock firmware on: Open Dimmer's
+  [INSTALL.md](https://github.com/patapovich/open-dimmer/blob/main/docs/INSTALL.md) picks the
+  one for your dimmer (ZDMS16-2: conversion, the two wires, Open Dimmer). The TS110E in this
+  repository: [ts110e.md](./ts110e.md).
 
 
 > [!NOTE]  
