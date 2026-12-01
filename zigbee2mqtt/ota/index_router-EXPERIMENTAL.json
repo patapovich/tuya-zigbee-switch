@@ -1,1 +1,339 @@
-[]
+[
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5.zigbee",
+    "fileVersion": 302002496,
+    "fileSize": 215778,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_AVATTO_ZDMS16_2/tlc_switch-1.2.0-f91532a5.zigbee",
+    "imageType": 47123,
+    "manufacturerCode": 4417,
+    "sha512": "dc38fbd35515efb9999c14dd072dc26d941b3989898b7abc61416c69918932aeb797ac23119a0e6bbc70a11e36d5d491f6d35915b24f1f4a43126418c4055aa5",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZE284_jtbgusdc",
+      "_TZE204_jtbgusdc",
+      "_TZE204_o9gyszw2",
+      "_TZE204_fjms2pi9",
+      "_TZE284_fjms2pi9",
+      "jtbgusdc"
+    ]
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "fileVersion": 4294967295,
+    "fileSize": 215778,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_AVATTO_ZDMS16_2/tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "imageType": 54179,
+    "manufacturerCode": 4417,
+    "sha512": "b564f9409b6e2f3aaf54f4c7ecfef59d9a60d21047b103c06bba6c507f4b450fd2fb8d4f1ce75362d72b1c9f254c2f01bc440cb94743703e48a92e9c07e45328",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZE284_jtbgusdc",
+      "_TZE204_jtbgusdc",
+      "_TZE204_o9gyszw2",
+      "jtbgusdc"
+    ]
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "fileVersion": 4294967295,
+    "fileSize": 215778,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_AVATTO_ZDMS16_2/tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "imageType": 54179,
+    "manufacturerCode": 4417,
+    "sha512": "b564f9409b6e2f3aaf54f4c7ecfef59d9a60d21047b103c06bba6c507f4b450fd2fb8d4f1ce75362d72b1c9f254c2f01bc440cb94743703e48a92e9c07e45328",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZE204_fjms2pi9",
+      "_TZE284_fjms2pi9"
+    ],
+    "minFileVersion": 74,
+    "maxFileVersion": 78,
+    "releaseNotes": "UNTESTED on this Tuya name: no unit has been converted yet. The conversion is one-way (no OTA way back to the stock firmware). Read first: https://github.com/patapovich/open-dimmer/blob/main/docs/INSTALL-ZDMS16-UNTESTED.md"
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5.zigbee",
+    "fileVersion": 302002496,
+    "fileSize": 215746,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_AVATTO_ZDMS16_1/tlc_switch-1.2.0-f91532a5.zigbee",
+    "imageType": 47131,
+    "manufacturerCode": 4417,
+    "sha512": "74926a5ccd471578b67ca3c18c612373e478e91ac407bf89af2c7e8fb0faf7d8a81118a9a402e327a33e3f18efdf671599c32d569fb719c5498fe9db58421586",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZE284_nqqylykc",
+      "_TZE204_2cyb66xl",
+      "_TZE204_5cuocqty",
+      "_TZE204_huu3td85",
+      "_TZE204_nqqylykc",
+      "_TZE284_huu3td85",
+      "nqqylykc"
+    ]
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "fileVersion": 4294967295,
+    "fileSize": 215746,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_AVATTO_ZDMS16_1/tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "imageType": 54179,
+    "manufacturerCode": 4417,
+    "sha512": "1627eaddd20bda255d93a992a60052264c0097323ba06006da00bc5e03699d5bd20afda128da764dc0f3cef8e8c9e0f84e01b57e3dd0e78efc7a8cba1210e213",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZE284_nqqylykc",
+      "_TZE204_2cyb66xl",
+      "_TZE204_5cuocqty",
+      "_TZE204_huu3td85",
+      "_TZE204_nqqylykc",
+      "_TZE284_huu3td85"
+    ],
+    "minFileVersion": 74,
+    "maxFileVersion": 78,
+    "releaseNotes": "UNTESTED on this Tuya name: no unit has been converted yet. The conversion is one-way (no OTA way back to the stock firmware). Read first: https://github.com/patapovich/open-dimmer/blob/main/docs/INSTALL-ZDMS16-UNTESTED.md"
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5.zigbee",
+    "fileVersion": 302002496,
+    "fileSize": 200514,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_TUYA_TS110E_3MPWQZUU/tlc_switch-1.2.0-f91532a5.zigbee",
+    "imageType": 47122,
+    "manufacturerCode": 4417,
+    "sha512": "d14c87be8a183614e3aa885085bb58dced80eb59b719ccf27ece57db0d88dd978402b853604e6d722ff4fdc18f023545304788a44c24bd1841ca78126ff6f399",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZ3210_3mpwqzuu",
+      "_TZ3210_tkkb1ym8",
+      "_TZ3210_jl1jvahv",
+      "_TZ3210_wdexaypg",
+      "3mpwqzuu"
+    ]
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "fileVersion": 4294967295,
+    "fileSize": 200514,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_TUYA_TS110E_3MPWQZUU/tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "imageType": 54179,
+    "manufacturerCode": 4417,
+    "sha512": "479ab8dda068216470e3471bc8043550c650bde7a0424ae531dce6149609eab83bfb2f58d7aaa798296883ac6750bdc5f8638867ef01136c0ead3174f6c090a2",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZ3210_3mpwqzuu",
+      "3mpwqzuu"
+    ]
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5.zigbee",
+    "fileVersion": 302002496,
+    "fileSize": 199666,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_TUYA_TS110E_1CH_K1MSUVG6/tlc_switch-1.2.0-f91532a5.zigbee",
+    "imageType": 47124,
+    "manufacturerCode": 4417,
+    "sha512": "0a430088acc0216f91c412bb2767883f3a903eaffe8c4ea6f22cfa02af7f9339f6ef95ce46f7285b20d24f37a490d9b4b4dd2384977381e525ca95b590de77c3",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZ3210_k1msuvg6",
+      "_TZ3210_cyuyd5az",
+      "_TZ3210_zxbtub8r",
+      "k1msuvg6"
+    ]
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "fileVersion": 4294967295,
+    "fileSize": 199666,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_TUYA_TS110E_1CH_K1MSUVG6/tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "imageType": 54179,
+    "manufacturerCode": 4417,
+    "sha512": "df18df25b33541224f6670caf9841f954248657e47e8b0e14dab4fa210d9af9049f6c20a4ca81e5fb5bfe7079ee02a30b36bc2692b21436b6be3ce6e65dc4126",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "k1msuvg6"
+    ]
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5.zigbee",
+    "fileVersion": 302002496,
+    "fileSize": 200434,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_TUYA_TS110E_KLT_PAGAJPOG/tlc_switch-1.2.0-f91532a5.zigbee",
+    "imageType": 47125,
+    "manufacturerCode": 4417,
+    "sha512": "0d5ba1056da04afcbffad98a6bee7bbd9a71a7a1ea0537f7eff4754e250ca67f74184c0293af2871085f94bf5935c8b750a7295593d94763b8e442e0c15c441c",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZ3210_pagajpog",
+      "pagajpog"
+    ]
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "fileVersion": 4294967295,
+    "fileSize": 200434,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_TUYA_TS110E_KLT_PAGAJPOG/tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "imageType": 54179,
+    "manufacturerCode": 4417,
+    "sha512": "82202f72f93594955e55ffbad62e903a45335844d675b498c0e7b78aab7e2254b59eb1ac03fc46c70c608adff590618c5f991874c20edfe3f3040257c8d8889a",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "pagajpog"
+    ]
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5.zigbee",
+    "fileVersion": 302002496,
+    "fileSize": 199506,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_TUYA_TS110E_KLT_1CH_NGQK6JIA/tlc_switch-1.2.0-f91532a5.zigbee",
+    "imageType": 47126,
+    "manufacturerCode": 4417,
+    "sha512": "f9073270e9bd0b5c459f93ad767f209bfd0f72e0d813e1651b39581e63136d4f6d3fe6725a482d167106acec3d5481ddccac207a3b9cdf663f6677031de93396",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZ3210_ngqk6jia",
+      "ngqk6jia"
+    ]
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "fileVersion": 4294967295,
+    "fileSize": 199506,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_TUYA_TS110E_KLT_1CH_NGQK6JIA/tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "imageType": 54179,
+    "manufacturerCode": 4417,
+    "sha512": "b269755ddeff294d1be12fcdd97c38b7bec7b0856281d7039cd4842692a80953b592cbd75dd77139ed8081734b8dbb63088cc13f994828fcbaeeab943bcb4547",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "ngqk6jia"
+    ]
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-ebfc1d3d-to1m.zigbee",
+    "fileVersion": 302002448,
+    "fileSize": 202210,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/releases/download/zdms16-2-1.2.0-ebfc1d3d/tlc_switch-1.2.0-ebfc1d3d-to1m.zigbee",
+    "imageType": 47120,
+    "manufacturerCode": 4417,
+    "sha512": "ffafb1a2f11f49a2a0c5d9f5ce0b7a5e518e8c17dc5e7d83a47238324888a029740d2f4169534db4717aca0480ff0b534c460a7b76bc218927752236934b6209",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZE284_jtbgusdc",
+      "_TZE204_jtbgusdc",
+      "_TZE204_o9gyszw2",
+      "jtbgusdc"
+    ],
+    "releaseNotes": "Step 1 of 2: this update moves the module to the 1 MB flash layout. Before it, Flash size on the device's page must say 1 MB (shown with the newest switch_custom.js); with 512 KB do not update. It keeps the network, the bindings and the settings. After it, check for updates again and install the next one. One-way (no update back to an earlier build). Read first: https://github.com/patapovich/tuya-zigbee-switch/blob/home-dimmer/docs/updating.md#avatto-zdms16-2-two-updates-to-120"
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-ebfc1d3d-to1m-47121.zigbee",
+    "fileVersion": 302002448,
+    "fileSize": 202210,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/releases/download/zdms16-2-1.2.0-ebfc1d3d/tlc_switch-1.2.0-ebfc1d3d-to1m-47121.zigbee",
+    "imageType": 47121,
+    "manufacturerCode": 4417,
+    "sha512": "47e31e8601f8ad1456a313a0ed6a6fcc9ec068cd30b5bacc262a63ce9aac8d99dc444ee6b77c5c3585ff1f3d0fd02c86bb9181346310956323e62796e4a370c6",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZE284_jtbgusdc",
+      "_TZE204_jtbgusdc",
+      "_TZE204_o9gyszw2",
+      "jtbgusdc"
+    ],
+    "releaseNotes": "Step 1 of 2: this update moves the module to the 1 MB flash layout. Before it, Flash size on the device's page must say 1 MB (shown with the newest switch_custom.js); with 512 KB do not update. It keeps the network, the bindings and the settings. After it, check for updates again and install the next one. One-way (no update back to an earlier build). Read first: https://github.com/patapovich/tuya-zigbee-switch/blob/home-dimmer/docs/updating.md#avatto-zdms16-2-two-updates-to-120"
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "fileVersion": 4294967295,
+    "fileSize": 200514,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_TUYA_TS110E_3MPWQZUU/tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "imageType": 54179,
+    "manufacturerCode": 4417,
+    "sha512": "479ab8dda068216470e3471bc8043550c650bde7a0424ae531dce6149609eab83bfb2f58d7aaa798296883ac6750bdc5f8638867ef01136c0ead3174f6c090a2",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZ3210_tkkb1ym8",
+      "_TZ3210_jl1jvahv"
+    ],
+    "minFileVersion": 64,
+    "maxFileVersion": 64,
+    "releaseNotes": "EXPERIMENTAL and UNTESTED on this Tuya name: no unit has been converted yet, and the board is only believed to be the tested one. The conversion is one-way (no OTA way back to the stock firmware); a different board may stay dark or need a wired flash. Read first: https://github.com/patapovich/tuya-zigbee-switch/blob/home-dimmer/docs/ts110e.md#other-names-experimental"
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "fileVersion": 4294967295,
+    "fileSize": 200514,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_TUYA_TS110E_3MPWQZUU/tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "imageType": 54179,
+    "manufacturerCode": 4417,
+    "sha512": "479ab8dda068216470e3471bc8043550c650bde7a0424ae531dce6149609eab83bfb2f58d7aaa798296883ac6750bdc5f8638867ef01136c0ead3174f6c090a2",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZ3210_wdexaypg"
+    ],
+    "minFileVersion": 65,
+    "maxFileVersion": 65,
+    "releaseNotes": "EXPERIMENTAL and UNTESTED on this Tuya name: no unit has been converted yet, and the board is only believed to be the tested one. The conversion is one-way (no OTA way back to the stock firmware); a different board may stay dark or need a wired flash. Read first: https://github.com/patapovich/tuya-zigbee-switch/blob/home-dimmer/docs/ts110e.md#other-names-experimental"
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "fileVersion": 4294967295,
+    "fileSize": 199666,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_TUYA_TS110E_1CH_K1MSUVG6/tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "imageType": 54179,
+    "manufacturerCode": 4417,
+    "sha512": "df18df25b33541224f6670caf9841f954248657e47e8b0e14dab4fa210d9af9049f6c20a4ca81e5fb5bfe7079ee02a30b36bc2692b21436b6be3ce6e65dc4126",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZ3210_k1msuvg6",
+      "_TZ3210_cyuyd5az"
+    ],
+    "minFileVersion": 64,
+    "maxFileVersion": 64,
+    "releaseNotes": "EXPERIMENTAL and UNTESTED: this image has never run on a unit. No unit of this board has been opened or converted; its pins and the dimming MCU's protocol are guesses from the tested two-channel board. The conversion is one-way (no OTA way back to the stock firmware); the light may stay dark or the module may need a wired flash. Read first: https://github.com/patapovich/tuya-zigbee-switch/blob/home-dimmer/docs/ts110e.md#one-channel-names-experimental"
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "fileVersion": 4294967295,
+    "fileSize": 199666,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_TUYA_TS110E_1CH_K1MSUVG6/tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "imageType": 54179,
+    "manufacturerCode": 4417,
+    "sha512": "df18df25b33541224f6670caf9841f954248657e47e8b0e14dab4fa210d9af9049f6c20a4ca81e5fb5bfe7079ee02a30b36bc2692b21436b6be3ce6e65dc4126",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZ3210_zxbtub8r"
+    ],
+    "minFileVersion": 65,
+    "maxFileVersion": 65,
+    "releaseNotes": "EXPERIMENTAL and UNTESTED: this image has never run on a unit. No unit of this board has been opened or converted; its pins and the dimming MCU's protocol are guesses from the tested two-channel board. The conversion is one-way (no OTA way back to the stock firmware); the light may stay dark or the module may need a wired flash. Read first: https://github.com/patapovich/tuya-zigbee-switch/blob/home-dimmer/docs/ts110e.md#one-channel-names-experimental"
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "fileVersion": 4294967295,
+    "fileSize": 200434,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_TUYA_TS110E_KLT_PAGAJPOG/tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "imageType": 54179,
+    "manufacturerCode": 4417,
+    "sha512": "82202f72f93594955e55ffbad62e903a45335844d675b498c0e7b78aab7e2254b59eb1ac03fc46c70c608adff590618c5f991874c20edfe3f3040257c8d8889a",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZ3210_pagajpog"
+    ],
+    "minFileVersion": 65,
+    "maxFileVersion": 69,
+    "releaseNotes": "EXPERIMENTAL and UNTESTED: this image has never run on a unit. Its pins and level frames are read from this model's public stock firmware; the dimming MCU has not been seen, and no unit has been converted. The conversion is one-way by OTA (the stock image is public, but a wired flash back has not been tried); the light may stay dark or flicker. Read first: https://github.com/patapovich/tuya-zigbee-switch/blob/home-dimmer/docs/ts110e.md#klt-names-experimental"
+  },
+  {
+    "fileName": "tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "fileVersion": 4294967295,
+    "fileSize": 199506,
+    "url": "https://github.com/patapovich/tuya-zigbee-switch/raw/16ac80f3effaecb86a35ba8746a4a1b3b92007de/bin/router/MODULE_TUYA_TS110E_KLT_1CH_NGQK6JIA/tlc_switch-1.2.0-f91532a5-from_tuya.zigbee",
+    "imageType": 54179,
+    "manufacturerCode": 4417,
+    "sha512": "b269755ddeff294d1be12fcdd97c38b7bec7b0856281d7039cd4842692a80953b592cbd75dd77139ed8081734b8dbb63088cc13f994828fcbaeeab943bcb4547",
+    "otaHeaderString": "Telink OTA Image\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "manufacturerName": [
+      "_TZ3210_ngqk6jia"
+    ],
+    "minFileVersion": 66,
+    "maxFileVersion": 70,
+    "releaseNotes": "EXPERIMENTAL and UNTESTED: this image has never run on a unit. Its pins and level frames are read from this model's public stock firmware; the dimming MCU has not been seen, and no unit has been converted. The conversion is one-way by OTA (the stock image is public, but a wired flash back has not been tried); the light may stay dark or flicker. Read first: https://github.com/patapovich/tuya-zigbee-switch/blob/home-dimmer/docs/ts110e.md#klt-names-experimental"
+  }
+]
