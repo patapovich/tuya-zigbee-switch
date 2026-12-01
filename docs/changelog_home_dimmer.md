@@ -14,6 +14,8 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
 
 ## Next
 
+## 1.2.0-d3c55d7b (2026-12-01), carries Open Dimmer 2.2.8
+
 - No firmware change. The update warning of the experimental klt names (`_TZ3210_pagajpog`,
   `_TZ3210_ngqk6jia`) no longer says a wired flash takes a unit back: the stock image is public,
   but nobody has tried it.
