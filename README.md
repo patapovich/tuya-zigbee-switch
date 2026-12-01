@@ -35,12 +35,26 @@ ZDMS16-1: updates / conversions / forced, `-` for a build without its images.
 
 | Build | Released | Open Dimmer | Updates | Conversions | Forced | ZDMS16-1 |
 |---|---|---|---:|---:|---:|---:|
+| [1.2.0-03256f29](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.2.0-03256f29) | 2026-12-01 | 2.2.8 | 0 | 0 | 0 | 0 / 0 / 0 |
 | [1.2.0-ebfc1d3d](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.2.0-ebfc1d3d) (1 MB transition) | 2026-11-30 | 2.2.8 | 2 | 1 | 2 | - |
 | [1.1.3-d903f5ea](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.1.3-d903f5ea) | 2026-11-24 | 2.2.8 | 4 | 6 | 1 | - |
 | [1.1.3-d983b68a](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.1.3-d983b68a) | 2026-11-21 | 2.2.6 | 2 | 1 | 1 | - |
 | [1.1.3-09a180fa](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.1.3-09a180fa) | 2026-11-20 | 2.2.6 | 2 | 1 | 1 | - |
 | [1.1.3-8ea2f5f2](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.1.3-8ea2f5f2) | 2026-11-20 | 2.2.6 | 2 | 1 | 1 | - |
 | [1.1.3-2b74dd50](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.1.3-2b74dd50) | 2026-11-20 | 2.2.5 | 2 | 1 | 1 | - |
+
+## TS110E builds
+
+A row per board of a build (its name links to the release); a board without an image
+in a build has no row. The TS110E keeps its factory dimming MCU: no Open Dimmer in
+these.
+
+| Build | Released | Board | Updates | Conversions | Forced |
+|---|---|---|---:|---:|---:|
+| 1.2.0-03256f29 | 2026-12-01 | [TS110E 2-gang](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-3mpwqzuu-1.2.0-03256f29) | 0 | 0 | 0 |
+| | | [TS110E 1-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-1ch-1.2.0-03256f29) | 0 | 0 | 0 |
+| | | [TS110E klt 2-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-klt-1.2.0-03256f29) | 0 | 0 | 0 |
+| | | [TS110E klt 1-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-klt-1.2.0-03256f29) | 0 | 0 | 0 |
 
 ## Notes
 
