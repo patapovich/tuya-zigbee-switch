@@ -37,6 +37,37 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
 
 ## 1.2.0-03256f29 (2026-12-01), carries Open Dimmer 2.2.8
 
+**In short** (the details follow):
+
+- **1 MB flash layout for the ZDMS16-2.** The firmware's slot grows from 208 KB to 256 KB, and the
+  module keeps its network and settings. A one-way move with two updates in a row from an earlier
+  build (a transition build, then the normal builds), for Zigbee modules with 1 MB of flash only
+  (every ZDMS16-2 seen so far). A conversion from the stock firmware stays one update. How:
+  [updating.md](updating.md#avatto-zdms16-2-two-updates-to-120).
+- **Fixes from field reports:** the network frame counter is never lowered at start-up; a module
+  whose own network commands went out unsecured repairs itself (new diagnostic
+  `nwk_command_security`); the module restarts after it has left a network; the dimming MCU is
+  updated by build number (new diagnostic `mcu_build`).
+- Fixes backported from the newer Telink Zigbee SDK 4.0.x.
+- Attribute reports ask for an acknowledgement, so a report lost on the way is sent again.
+- Routing-table requests are answered (Zigbee2MQTT's network map shows the module's routes); only
+  the transition build leaves that out.
+- **Bound remotes:** `remote_hold_like_wall_switch` and `remote_double_tap` per channel, and one
+  channel can follow the other's wall switch (`follow`):
+  [Open Dimmer's FEATURES.md](https://github.com/patapovich/open-dimmer/blob/main/docs/FEATURES.md).
+- **Tuya TS110E 2-gang dimmer** (`_TZ3210_3mpwqzuu`, ZH-Z06), new. It keeps its factory dimming
+  MCU; the Zigbee module does the fades, holds, curves, wall switches and gestures itself, with
+  the same settings as a ZDMS16-2 with Open Dimmer as far as that hardware allows:
+  [ts110e.md](ts110e.md).
+- **Built, untested:** the 1-channel AVATTO ZDMS16-1 and the ZDMS16-2 names `_TZE204_fjms2pi9` /
+  `_TZE284_fjms2pi9`, which the default OTA index offers
+  ([other-boards.md](https://github.com/patapovich/open-dimmer/blob/main/docs/other-boards.md));
+  three more two-channel TS110E names, the one-channel TS110E and the "klt" TS110E, in the
+  experimental index only ([ts110e.md](ts110e.md#other-names-experimental)). No unit of any of
+  them has been converted.
+
+**In detail:**
+
 - The ZDMS16-2 build moves to the Telink SDK's 1 MB flash map: its slot is 256 KB (0x40000)
   instead of 208 KB (0x34000). As long as every build also makes its `-from_tuya` file (capped at
   0x37000, 220 KB) that is the build's limit: about 9 KB of room today (with the entries below
