@@ -87,7 +87,7 @@ BOARD_TO_MANUFACTURER_NAMES = {
 UNTESTED_RELEASE_NOTES = (
     "UNTESTED on this Tuya name: no unit has been converted yet. The conversion is one-way "
     "(no OTA way back to the stock firmware). Read first: "
-    "https://github.com/patapovich/open-dimmer/blob/main/docs/other-boards.md"
+    "https://github.com/patapovich/open-dimmer/blob/main/docs/INSTALL-ZDMS16-UNTESTED.md"
 )
 
 

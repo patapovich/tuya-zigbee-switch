@@ -49,7 +49,7 @@ def test_the_zdms16_2_conversion_keeps_its_entry_and_the_untested_names_get_thei
     assert untested["manufacturerName"] == ["_TZE204_fjms2pi9", "_TZE284_fjms2pi9"]
     assert (untested["minFileVersion"], untested["maxFileVersion"]) == (74, 78)
     assert untested["releaseNotes"].startswith("UNTESTED")
-    assert "other-boards.md" in untested["releaseNotes"]
+    assert "INSTALL-ZDMS16-UNTESTED.md" in untested["releaseNotes"]
     assert {k: v for k, v in tested.items() if k != "manufacturerName"} == \
         {k: v for k, v in untested.items() if k not in ("manufacturerName", "minFileVersion", "maxFileVersion", "releaseNotes")}
 

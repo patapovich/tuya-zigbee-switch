@@ -548,7 +548,7 @@ MODULE_AVATTO_ZDMS16_1:
   stock_max_file_version: 78
   build: yes
   status: in_progress
-  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
+  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/INSTALL-ZDMS16-UNTESTED.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_AVATTO_ZDMS16_1_2CYB66XL:
@@ -604,7 +604,7 @@ MODULE_AVATTO_ZDMS16_1_2CYB66XL:
   stock_max_file_version: 78
   build: no
   status: in_progress
-  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
+  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/INSTALL-ZDMS16-UNTESTED.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_AVATTO_ZDMS16_1_5CUOCQTY:
@@ -660,7 +660,7 @@ MODULE_AVATTO_ZDMS16_1_5CUOCQTY:
   stock_max_file_version: 78
   build: no
   status: in_progress
-  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
+  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/INSTALL-ZDMS16-UNTESTED.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_AVATTO_ZDMS16_1_HUU3TD85:
@@ -716,7 +716,7 @@ MODULE_AVATTO_ZDMS16_1_HUU3TD85:
   stock_max_file_version: 78
   build: no
   status: in_progress
-  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
+  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/INSTALL-ZDMS16-UNTESTED.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_AVATTO_ZDMS16_1_TZE204:
@@ -772,7 +772,7 @@ MODULE_AVATTO_ZDMS16_1_TZE204:
   stock_max_file_version: 78
   build: no
   status: in_progress
-  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
+  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/INSTALL-ZDMS16-UNTESTED.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_AVATTO_ZDMS16_1_TZE284_HUU3TD85:
@@ -828,7 +828,7 @@ MODULE_AVATTO_ZDMS16_1_TZE284_HUU3TD85:
   stock_max_file_version: 78
   build: no
   status: in_progress
-  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
+  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same ZTU firmware and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first); the dimming MCU of the 1-channel board is not confirmed. Guide: open-dimmer docs/INSTALL-ZDMS16-UNTESTED.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_AVATTO_ZDMS16_2:
@@ -1079,7 +1079,7 @@ MODULE_AVATTO_ZDMS16_2_FJMS2PI9:
   stock_max_file_version: 78
   build: no
   status: in_progress
-  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same board and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first). Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
+  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same board and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first). Guide: open-dimmer docs/INSTALL-ZDMS16-UNTESTED.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_AVATTO_ZDMS16_2_TZE284_FJMS2PI9:
@@ -1146,7 +1146,7 @@ MODULE_AVATTO_ZDMS16_2_TZE284_FJMS2PI9:
   stock_max_file_version: 78
   build: no
   status: in_progress
-  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same board and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first). Guide: open-dimmer docs/other-boards.md. Interview and Reconfigure the device in Z2M after the update from stock"
+  info: "UNTESTED (no unit converted yet): at your own risk, one-way. Very likely the same board and OTA path as the converted ZDMS16-2 units (check appVersion 74 or 78 and manufacturer code 4417 first). Guide: open-dimmer docs/INSTALL-ZDMS16-UNTESTED.md. Interview and Reconfigure the device in Z2M after the update from stock"
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_TUYA_TS110E_3MPWQZUU:

@@ -182,7 +182,7 @@ jobs:
           --board-label "MODULE_AVATTO_ZDMS16_1=AVATTO ZDMS16-1 (1 channel). UNTESTED (no unit converted yet): at your own risk; read the guide first" \
           --commit "$(git rev-parse HEAD)" --keep 10 --index-url "$INDEX_URL" --link "$CHANGELOG" \
           --link "Open Dimmer and the install guide: https://github.com/patapovich/open-dimmer" \
-          --link "Untested boards (ZDMS16-1, fjms2pi9), what to check first: https://github.com/patapovich/open-dimmer/blob/main/docs/other-boards.md" \
+          --link "Untested boards (ZDMS16-1, fjms2pi9), what to check first: https://github.com/patapovich/open-dimmer/blob/main/docs/INSTALL-ZDMS16-UNTESTED.md" \
           zigbee2mqtt/ota/index_router.json zigbee2mqtt/ota/index_router-FORCE.json
         # the TS110E's factory dimming MCU is kept: no MCU image in it
         python3 helper_scripts/ota_release_assets.py \
