@@ -17,11 +17,9 @@ ROOT = Path(__file__).resolve().parent.parent
 HARNESS = Path(__file__).resolve().parent / "converter_harness.js"
 
 
-@functools.cache
-def custom_converter_js(z2m_v1: bool = False) -> str:
+def _generate(*flags: str) -> str:
     return subprocess.run(
-        [sys.executable, "helper_scripts/make_z2m_custom_converters.py", "device_db.yaml"]
-        + (["--z2m-v1"] if z2m_v1 else []),
+        [sys.executable, "helper_scripts/make_z2m_custom_converters.py", "device_db.yaml", *flags],
         cwd=ROOT,
         check=True,
         capture_output=True,
@@ -30,11 +28,25 @@ def custom_converter_js(z2m_v1: bool = False) -> str:
 
 
 @functools.cache
+def custom_converter_js(z2m_v1: bool = False) -> str:
+    """The converter's text as the template writes it (--pretty), for the tests that read its
+    structure. The published file is that without indentation and comment lines
+    (published_converter_js; tests/test_converter_compact.py compares the two)."""
+    return _generate("--pretty", *(["--z2m-v1"] if z2m_v1 else []))
+
+
+@functools.cache
+def published_converter_js(z2m_v1: bool = False) -> str:
+    """The converter as the build publishes it and Zigbee2MQTT loads it."""
+    return _generate(*(["--z2m-v1"] if z2m_v1 else []))
+
+
+@functools.cache
 def custom_converter_file(z2m_v1: bool = False) -> str:
-    """The generated converter in a file (tests/build, not committed)."""
+    """The published converter in a file (tests/build, not committed): what node runs."""
     path = ROOT / "tests" / "build" / ("switch_custom_v1.js" if z2m_v1 else "switch_custom.js")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(custom_converter_js(z2m_v1))
+    path.write_text(published_converter_js(z2m_v1))
     return str(path)
 
 

@@ -27,8 +27,13 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
   triggers, and the start-up behaviour list no longer offers a toggle (a dimmer has none).
   Not there: `mcu_flasher` and the custom curve's table. After the new quirk file, restart
   Home Assistant and use Reconfigure on the device.
-- Docs: the Zigbee2MQTT converter file is over 1 MB, which a broker with a 1 MB message limit
-  (EMQX by default) refuses ([known issues](known_issues.md)).
+- Zigbee2MQTT converter: the published `switch_custom.js` has no indentation and no comment
+  lines any more (0.87 MB instead of 1.27 MB; the same code). Zigbee2MQTT publishes the whole
+  file in one MQTT message, and a broker with a 1 MB message limit (EMQX by default) refused
+  the larger one ([known issues](known_issues.md)). The readable text is the template, or
+  `make_z2m_custom_converters.py --pretty`. Download the converter again.
+- The warning of an untested board and its update notes link to the guide under its new
+  name (`INSTALL-ZDMS16-UNTESTED.md`).
 
 ## 1.2.0-7005a5d0 (2026-12-01), carries Open Dimmer 2.2.8
 

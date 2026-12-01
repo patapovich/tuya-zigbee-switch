@@ -16,10 +16,11 @@
   gestures as events, but no install or update of Open Dimmer and no custom curve table;
   checked in software against ZHA, not on hardware
   ([updating.md](./updating.md#dimmers-under-zha)). HOMEd gets nothing
-- The Zigbee2MQTT converter file is 1.3 MB, and Zigbee2MQTT publishes its whole text in one
-  MQTT message (`zigbee2mqtt/bridge/converters`). A broker that takes at most 1 MB per message
-  (EMQX by default) refuses it: raise the broker's limit (EMQX: `mqtt.max_packet_size`).
-  Mosquitto's default is far above it
+- Zigbee2MQTT publishes the converter file's whole text in one MQTT message
+  (`zigbee2mqtt/bridge/converters`), and a broker that takes at most 1 MB per message (EMQX
+  by default) refuses a larger one. The file of the builds up to 1.2.0-7005a5d0 is 1.3 MB:
+  take the newer file, which has no indentation and comments and fits, or raise the broker's
+  limit (EMQX: `mqtt.max_packet_size`). Mosquitto's default is far above it
 - Report dimmer problems in [open-dimmer's issues](https://github.com/patapovich/open-dimmer/issues), not in upstream's tracker
 
 ### Bugs
