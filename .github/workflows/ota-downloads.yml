@@ -1,9 +1,10 @@
 name: OTA download counts
 
-# patapovich fork only. build.yml on home-dimmer_build publishes every ZDMS16-2 module firmware
-# build as a release (tag zdms16-2-<build>) and points the public Zigbee2MQTT OTA index at its
-# assets. This reads their download counts every hour and writes them to the ota-downloads
-# branch: README.md (totals, per build) and history.csv (a row whenever a total changed), see
+# patapovich fork only. build.yml on home-dimmer_build publishes every module firmware build as
+# releases (tags zdms16-2-<build>, ts110e-3mpwqzuu-<build>, ts110e-1ch-<build>,
+# ts110e-klt-<build>) and points the public Zigbee2MQTT OTA index files at their assets. This
+# reads their download counts every hour and writes them to the ota-downloads branch: README.md
+# (totals per board, per build) and history.csv (a row whenever a total changed), see
 # .github/ci/ota_downloads.py. A commit only when something changed. It lives on the default
 # branch because scheduled workflows only run from there.
 

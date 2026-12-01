@@ -1,17 +1,23 @@
-"""Download counts of the AVATTO ZDMS16 module firmware releases, as a page of this fork.
+"""Download counts of the fork's module firmware releases, as a page of this fork.
 
 patapovich fork only (.github/workflows/ota-downloads.yml). build.yml on home-dimmer_build makes
-one release per module firmware build (tag zdms16-2-<build>) and points the public Zigbee2MQTT
-OTA index at its assets, so GitHub's download_count of an asset = the downloads of that image.
+releases per module firmware build (tags zdms16-2-<build>, ts110e-3mpwqzuu-<build>,
+ts110e-1ch-<build>, ts110e-klt-<build>) and points the public Zigbee2MQTT OTA index files at
+their assets, so GitHub's download_count of an asset = the downloads of that image.
 This writes, into the checkout of the ota-downloads branch:
 
-- README.md: totals per board and a table per build;
+- README.md: totals per board, a table per build of the AVATTO ZDMS16 and one of the TS110E;
 - history.csv: one row (UTC time, totals) whenever a total changed: the ZDMS16-2's in the first
-  columns (as since the start), then the ZDMS16-1's.
+  columns (as since the start), then the other boards' in the order of BOARDS (a new board's
+  columns go last; older rows get 0 there).
 
-A release carries the images of every board of the build. With more than one board its assets
-are named <board>-<file name> (helper_scripts/ota_release_assets.py on home-dimmer); a plain
-name is the ZDMS16-2's (the releases before the ZDMS16-1).
+A release of more than one board names its assets <board>-<file name>
+(helper_scripts/ota_release_assets.py on home-dimmer); a plain name is the release's first board's
+(the zdms16-2 releases before the ZDMS16-1, the one-board TS110E releases).
+
+The 1 MB flash map's transition build of the ZDMS16-2 (files -to1m…, release
+zdms16-2-1.2.0-ebfc1d3d, kept for good) is a row of its own in the ZDMS16 table: a module on an
+older build downloads it first and the normal build after it.
 
 Nothing is rewritten when no count changed, so the branch gets a commit only on a change.
 
@@ -28,14 +34,27 @@ import re
 import sys
 from pathlib import Path
 
-PREFIX = "zdms16-2-"
 KINDS = ("updates", "conversions", "forced")
-# board: (asset name prefix, page heading); a name without a board prefix is the ZDMS16-2's
+ZDMS = "zdms16-2-"
+# board: (release tag prefix, asset name prefix in a release of more than one board, page heading)
 BOARDS = {
-    "zdms16_2": ("MODULE_AVATTO_ZDMS16_2-", "ZDMS16-2"),
-    "zdms16_1": ("MODULE_AVATTO_ZDMS16_1-", "ZDMS16-1 (untested board)"),
+    "zdms16_2": (ZDMS, "MODULE_AVATTO_ZDMS16_2-", "ZDMS16-2"),
+    "zdms16_1": (ZDMS, "MODULE_AVATTO_ZDMS16_1-", "ZDMS16-1 (untested board)"),
+    "ts110e": ("ts110e-3mpwqzuu-", "MODULE_TUYA_TS110E_3MPWQZUU-", "TS110E 2-gang"),
+    "ts110e_1ch": ("ts110e-1ch-", "MODULE_TUYA_TS110E_1CH_K1MSUVG6-", "TS110E 1-gang (experimental)"),
+    "ts110e_klt_2ch": ("ts110e-klt-", "MODULE_TUYA_TS110E_KLT_PAGAJPOG-", "TS110E klt 2-gang (experimental)"),
+    "ts110e_klt_1ch": ("ts110e-klt-", "MODULE_TUYA_TS110E_KLT_1CH_NGQK6JIA-", "TS110E klt 1-gang (experimental)"),
 }
-COLS = [k if b == "zdms16_2" else f"{b}_{k}" for b in BOARDS for k in KINDS]
+PREFIXES = list(dict.fromkeys(p for p, _, _ in BOARDS.values()))
+TS110E = [b for b, (p, _, _) in BOARDS.items() if p != ZDMS]
+
+
+def cols(b: str) -> list[str]:
+    """A board's columns; the ZDMS16-2's are the plain kinds (the history's first columns)."""
+    return list(KINDS) if b == "zdms16_2" else [f"{b}_{k}" for k in KINDS]
+
+
+COLS = [c for b in BOARDS for c in cols(b)]
 HISTORY_HEAD = ["time_utc", *COLS]
 CARRIES = re.compile(r"\(Open Dimmer ([0-9]+\.[0-9]+\.[0-9]+)\)")
 # Downloads that were not Zigbee2MQTT installs by others.
@@ -45,16 +64,17 @@ NOTES = [
 ]
 
 
-def board(asset_name: str) -> str:
-    for b, (prefix, _) in BOARDS.items():
-        if asset_name.startswith(prefix):
+def prefix_of(tag: str) -> str | None:
+    return next((p for p in PREFIXES if tag.startswith(p)), None)
+
+
+def board(prefix: str, asset_name: str) -> str:
+    """The board an asset of a release (by its tag prefix) belongs to."""
+    mine = [b for b, (p, _, _) in BOARDS.items() if p == prefix]
+    for b in mine:
+        if asset_name.startswith(BOARDS[b][1]):
             return b
-    return "zdms16_2"
-
-
-def col(asset_name: str, k: str) -> str:
-    b = board(asset_name)
-    return k if b == "zdms16_2" else f"{b}_{k}"
+    return mine[0]
 
 
 def kind(asset_name: str) -> str | None:
@@ -72,11 +92,13 @@ def builds(releases: list[dict]) -> list[dict]:
     rows = []
     for r in releases:
         tag = r.get("tag_name") or ""
-        if not tag.startswith(PREFIX) or r.get("draft"):
+        prefix = prefix_of(tag)
+        if prefix is None or r.get("draft"):
             continue
         created = r.get("created_at") or ""
-        row = {"build": tag[len(PREFIX):], "tag": tag, "created": created, "date": created[:10],
-               "carries": "", "boards": set(), **{c: 0 for c in COLS}}
+        row = {"build": tag[len(prefix):], "tag": tag, "prefix": prefix, "created": created,
+               "date": created[:10], "carries": "", "boards": set(), "transition": False,
+               **{c: 0 for c in COLS}}
         m = CARRIES.search(r.get("name") or "")
         if m:
             row["carries"] = m.group(1)
@@ -84,8 +106,10 @@ def builds(releases: list[dict]) -> list[dict]:
             name = a.get("name", "")
             k = kind(name)
             if k:
-                row[col(name, k)] += int(a.get("download_count", 0))
-                row["boards"].add(board(name))
+                b = board(prefix, name)
+                row[cols(b)[KINDS.index(k)]] += int(a.get("download_count", 0))
+                row["boards"].add(b)
+                row["transition"] = row["transition"] or "-to1m" in name
         rows.append(row)
     rows.sort(key=lambda row: (row["created"], row["tag"]), reverse=True)
     return rows
@@ -98,7 +122,7 @@ def totals(rows: list[dict]) -> dict[str, int]:
 def read_history(path: Path) -> list[list[str]]:
     if not path.is_file():
         return []
-    # rows from before the ZDMS16-1 columns: its counts were 0
+    # rows from before a board's columns: its counts were 0
     return [r + ["0"] * (len(HISTORY_HEAD) - len(r)) for r in csv.reader(io.StringIO(path.read_text())) if r][1:]
 
 
@@ -110,28 +134,38 @@ def history_text(rows: list[list[str]]) -> str:
     return out.getvalue()
 
 
+def counts(row: dict, b: str) -> str:
+    """A board's updates / conversions / forced of a release."""
+    return " / ".join(str(row[c]) for c in cols(b))
+
+
 def page(repo: str, rows: list[dict], tot: dict[str, int], as_of: str) -> str:
     base = f"https://github.com/{repo}"
+    zdms = [row for row in rows if row["prefix"] == ZDMS]
     out = [
-        "# AVATTO ZDMS16 module firmware downloads",
+        "# Module firmware downloads",
         "",
-        "How often Zigbee2MQTT has downloaded the AVATTO ZDMS16 module firmware of this fork (it",
-        "carries [Open Dimmer](https://github.com/patapovich/open-dimmer) for the dimming MCU): the",
-        "2-channel ZDMS16-2 and, since it got its own image, the 1-channel ZDMS16-1 (untested board).",
-        f"Every build is a [release]({base}/releases) (tag `{PREFIX}<build>`) with the images of",
-        "both, and the OTA index points at its files, so these are GitHub's download counts of those",
+        "How often Zigbee2MQTT has downloaded the dimmer module firmware of this fork: the AVATTO",
+        "ZDMS16-2 and ZDMS16-1 builds (they carry [Open Dimmer](https://github.com/patapovich/open-dimmer)",
+        "for the dimming MCU) and the Tuya TS110E builds. Every build is a set of",
+        f"[releases]({base}/releases) (tags " + ", ".join(f"`{p}<build>`" for p in PREFIXES) + "),",
+        "and the OTA index files point at their files, so these are GitHub's download counts of those",
         "files.",
         "",
         "- **Updates**: the normal image, an update from an earlier build of this firmware.",
         "- **Conversions**: the `-from_tuya` image, a module converted from the Tuya stock firmware.",
         "- **Forced**: the `-forced` image of the force index.",
         "",
-        "| | " + " | ".join(h for _, h in BOARDS.values()) + " |",
+        "| | " + " | ".join(h for _, _, h in BOARDS.values()) + " |",
         "|---|" + "---:|" * len(BOARDS),
     ] + [
-        f"| {k.capitalize()} | " + " | ".join(str(tot[k if b == 'zdms16_2' else f'{b}_{k}']) for b in BOARDS) + " |"
-        for k in KINDS
+        f"| {k.capitalize()} | " + " | ".join(str(tot[cols(b)[i]]) for b in BOARDS) + " |"
+        for i, k in enumerate(KINDS)
     ] + [
+        "",
+        "The TS110E 2-gang image is also the one the experimental 2-gang names get. A ZDMS16-2 on a",
+        "build older than 1.2.0 downloads two images on its way to 1.2.0: the 1 MB flash map's",
+        "transition build (a row of its own below), then the normal build.",
         "",
         f"Counts as of {as_of} UTC (the last change; checked every hour by `.github/workflows/"
         "ota-downloads.yml` on `main`, GitHub's counts lag a few minutes). History:",
@@ -146,11 +180,32 @@ def page(repo: str, rows: list[dict], tot: dict[str, int], as_of: str) -> str:
         "| Build | Released | Open Dimmer | Updates | Conversions | Forced | ZDMS16-1 |",
         "|---|---|---|---:|---:|---:|---:|",
     ]
-    for row in rows:
-        one = ("-" if "zdms16_1" not in row["boards"] else
-               " / ".join(str(row[f"zdms16_1_{k}"]) for k in KINDS))
-        out.append(f"| [{row['build']}]({base}/releases/tag/{row['tag']}) | {row['date']} | "
+    for row in zdms:
+        one = "-" if "zdms16_1" not in row["boards"] else counts(row, "zdms16_1")
+        what = " (1 MB transition)" if row["transition"] else ""
+        out.append(f"| [{row['build']}]({base}/releases/tag/{row['tag']}){what} | {row['date']} | "
                    f"{row['carries'] or '-'} | {row['updates']} | {row['conversions']} | {row['forced']} | {one} |")
+    # the TS110E releases of one build, as one row
+    ts: dict[str, dict] = {}
+    for row in rows:
+        if row["prefix"] != ZDMS:
+            t = ts.setdefault(row["build"], {"date": row["date"], "cells": {}})
+            t["date"] = min(t["date"], row["date"])
+            for b in row["boards"]:
+                t["cells"][b] = f"[{counts(row, b)}]({base}/releases/tag/{row['tag']})"
+    if ts:
+        out += [
+            "",
+            "## TS110E builds",
+            "",
+            "Per board: updates / conversions / forced (the link is the release), `-` for a build",
+            "without that image. The TS110E keeps its factory dimming MCU: no Open Dimmer in these.",
+            "",
+            "| Build | Released | " + " | ".join(BOARDS[b][2] for b in TS110E) + " |",
+            "|---|---|" + "---:|" * len(TS110E),
+        ]
+        for build, t in ts.items():   # rows are newest first, so are the builds
+            out.append(f"| {build} | {t['date']} | " + " | ".join(t["cells"].get(b, "-") for b in TS110E) + " |")
     if NOTES:
         out += ["", "## Notes", ""] + [f"- {n}" for n in NOTES]
     return "\n".join(out) + "\n"
