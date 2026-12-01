@@ -4,6 +4,16 @@
 
 *Issues affecting the **latest version***
 
+### Dimmers (ZDMS16-2 / ZDMS16-1, TS110E; this fork's builds)
+
+- A power cut right after a conversion from the stock firmware can destroy the module
+  ([updating.md](./updating.md#conversion))
+- From 1.2.0 the ZDMS16 firmware needs a Zigbee module with 1 MB of flash, and the move to 1.2.0
+  is one-way ([two updates](./updating.md#avatto-zdms16-2-two-updates-to-120))
+- The ZDMS16-1 and the `fjms2pi9` names are untested but offered by the default index; other
+  TS110E names are experimental ([ts110e.md](./ts110e.md#other-names-experimental))
+- Zigbee2MQTT only: ZHA gets on / off / level and three settings per channel, HOMEd nothing
+
 ### Bugs
 
 - TLSR8253 512KB devices (HOBEIAN, Zbeacon) have severe issues, not recommended currently!

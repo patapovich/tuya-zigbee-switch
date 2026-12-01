@@ -5,6 +5,14 @@
 
 # 🔓 Custom firmware for Tuya Zigbee switches
 
+> [!NOTE]  
+> **This fork (branch `home-dimmer`) adds dimmers:** the AVATTO ZDMS16-2 with
+> [Open Dimmer](https://github.com/patapovich/open-dimmer) and the Tuya TS110E module
+> ([ts110e.md](./docs/ts110e.md)). Their builds, converter and OTA index are on the branch
+> `home-dimmer_build`, not on upstream's main:
+> [updating.md](./docs/updating.md#dimmers-fork-builds). Changes per build:
+> [changelog_home_dimmer.md](./docs/changelog_home_dimmer.md).
+
 Feature-rich custom firmware for Telink/Silabs Zigbee switches, modules, sockets
 
 - Already **160+** [supported_devices.md](./docs/supported_devices.md)

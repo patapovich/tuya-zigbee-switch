@@ -1,14 +1,14 @@
 # home-dimmer builds
 
-Short summary per module firmware build of this branch: the AVATTO ZDMS16-2 build with Open
-Dimmer (the open-source firmware of its PY32F002A dimming MCU) carried, built on
-`home-dimmer_build`. Each heading is the build as Zigbee2MQTT shows it (`swBuildId`) with its
+Short summary per module firmware build of this branch: the dimmer builds (the AVATTO ZDMS16-2 /
+ZDMS16-1 with Open Dimmer, the open-source firmware of their PY32F002A dimming MCU, carried, and
+the Tuya TS110E), built on `home-dimmer_build`. Each heading is the build as Zigbee2MQTT shows it (`swBuildId`) with its
 date and the Open Dimmer version it carries. "Next" collects what the next build gets.
 
 The fork's py32-bump workflow turns "Next" into the section of the build it starts, with the
 carried Open Dimmer version, and opens an empty "Next"
 (`helper_scripts/home_dimmer_changelog.py`). A build by hand gets its section the same way:
-`home_dimmer_changelog.py stamp --build 1.1.3-<id> --carries X.Y.Z`. The upstream feature
+`home_dimmer_changelog.py stamp --build 1.2.0-<id> --carries X.Y.Z`. The upstream feature
 changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are in its
 [release notes](https://github.com/patapovich/open-dimmer/releases).
 

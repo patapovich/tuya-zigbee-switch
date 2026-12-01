@@ -10,7 +10,8 @@ Before reporting any issues:
 1. Stop Z2M   
 2. Update coordinator  
   Just restart it if there's no update
-3. Re-download the custom [converters/](../zigbee2mqtt/converters/)
+3. Re-download the custom [converters/](../zigbee2mqtt/converters/)  
+  (dimmers: from the [fork's build branch](https://github.com/patapovich/tuya-zigbee-switch/tree/home-dimmer_build/zigbee2mqtt/converters), see [updating.md](./updating.md#dimmers-fork-builds))
 4. Restart Z2M 
 5. Boost signal if possible
 6. Ensure **stable power** for no-Neutral switches (big load - non-smart bulb)

@@ -11,7 +11,7 @@ Wi-Fi siblings of the same board family (ZH-Z06: OXT Wi-Fi 2C, GIRIER/Aubess; se
 - Pins (ZT3L): UART TX to the MCU = **B1** (pin 16), RX B7 (pin 15, unused by the MCU);
   wall switch S1 = **B4** (pin 13), S2 = **C0** (pin 10), both active low with pull-up;
   module button = **C3** (pin 6, pull-up); LED = **C2** (pin 7, active high: measured, lit with the pin high).
-  B1/C3/C2 are confirmed in the stock firmware; S1 = B4 confirmed on a unit (2026-11-24), S2 = C0 follows from the CB3S mapping.
+  B1/C3/C2 are confirmed in the stock firmware; S1 = B4 confirmed on a unit (2026-11-24), S2 = C0 on another with a wall switch on S2 (2026-11-28).
 
 ## Level frame (UART 9600 8N1, ZT3L -> MCU only)
 
@@ -196,7 +196,8 @@ reset).
 
 Output (the dimming MCU and the power board):
 
-- [ ] **S2 = C0.** S1 = B4 is confirmed; S2 = C0 follows from the CB3S mapping of the Wi-Fi siblings. Wire a
+- [x] **S2 = C0.** Confirmed on a unit with a wall switch on S2 (2026-11-28); it also follows from the CB3S
+  mapping of the Wi-Fi siblings. The check: wire a
   wall switch to S2 and check that L2 toggles and dims (L2 needs no lamp: watch it in Zigbee2MQTT). A wrong pin
   does no harm (an input with the pull-up); the fix is the HK token in `device_db.yaml` (`HKB4C0C3C2`) and
   `TS110E` in `tests/test_hk_dimmer.py`.

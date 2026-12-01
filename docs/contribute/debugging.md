@@ -10,7 +10,7 @@ It consists of adding **prints in the code** and building with the DEBUG flag en
 
 After you flash the debug build, the device will output messages to the **UART TX pin**.  
 The TX pin is usually shared with the B1 GPIO pin. Check the [diagrams/](../diagrams/)  
-It is defined in [app_cfg.h](/src/app_cfg.h).  
+It is defined in [app_cfg.h](/src/telink/configs/app_cfg.h).  
 
 You can safely power and use the device with 3.3V DC from the programmer.  
 It behaves exactly the same way it does when powered with 220V AC.

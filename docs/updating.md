@@ -7,6 +7,10 @@ This page describes **converting** and **updating** supported devices **wireless
 - ***Zigbee2MQTT is heavily recommended***
 - *ZHA can't re-interview and update pinouts*
 - *HOMEd supports only local updates and can't edit pinouts*
+- *Dimmers (AVATTO ZDMS16-2 / ZDMS16-1, TS110E; this fork's builds) are made and tested with
+  Zigbee2MQTT only. The ZHA quirk covers on / off / level and, per channel, min level, max
+  level and the switch type: none of the other dimmer settings, no install or update of Open
+  Dimmer, no warning for untested names. HOMEd has no dimmer support.*
 
 > [!CAUTION]  
 > The main branch is generally safe. However, bugs in the code **can brick your device**.  
@@ -19,6 +23,19 @@ This page describes **converting** and **updating** supported devices **wireless
 ## Conversion
 
 **Original fw ➡ custom fw** update steps (only Telink devices):  
+
+> [!CAUTION]  
+> **Dimmers (this fork's builds): untested names are offered like any other update.** With the
+> fork's index and converter, Zigbee2MQTT and Home Assistant also offer the conversion to stock
+> AVATTO ZDMS16-1 modules (`_TZE284_nqqylykc`, `_TZE204_nqqylykc`, `_TZE204_5cuocqty`,
+> `_TZE204_huu3td85`, `_TZE284_huu3td85`, `_TZE204_2cyb66xl`) and to the ZDMS16-2 names
+> `_TZE204_fjms2pi9` / `_TZE284_fjms2pi9` (stock `appVersion` 74..78). No unit of these names
+> has been converted, and the conversion is one-way. The warning is only in the update's
+> release notes: Zigbee2MQTT 2.8 or newer shows it in the update dialog, older versions only
+> log it, Home Assistant never shows it. Do not update every device at once with such a module
+> in the network, and read [other-boards.md](https://github.com/patapovich/open-dimmer/blob/main/docs/other-boards.md) first.  
+> From 1.2.0 the ZDMS16 builds need a Zigbee module with 1 MB of flash (every ZDMS16-2 opened
+> so far has one): on a 512 KB module the firmware does not start.
 
 1. Find your device on [supported_devices.md](./supported_devices.md)
 2. Read [known_issues.md](./known_issues.md)
@@ -44,7 +61,9 @@ This page describes **converting** and **updating** supported devices **wireless
 > thunderstorm. Found in the boot loader of the AVATTO ZDMS16-2 and the TS110E dimmer modules
 > (the same one); other Tuya Telink modules may have it too.
 
-11. **Permit join** when it's done (LED blinks if mapped correctly)
+11. **Permit join** when it's done (LED blinks if mapped correctly)  
+  ⤷ the dimmers (ZDMS16-2, TS110E) keep the stock firmware's network and come back on their own:
+  Permit join only if the LED blinks  
 12. **Interview** the device **`i`**  
   ⤷ option missing from ZHA, remove and re-pair if needed  
 13. **Reconfigure** the device **`🗘`** 
@@ -52,14 +71,14 @@ This page describes **converting** and **updating** supported devices **wireless
 15. Read [faq.md](./faq.md) before reaching out for support
 
 > Hopefully, you now have a working device with custom firmware! 😊  
-> *Consider yourself invited to our [Discord](/readme.md#discord) community!* 
+> *Consider yourself invited to our [Discord](/readme.md#-chat) community!* 
 
 ## Version update
 
 **Custom fw ➡ custom fw** update steps (all devices):
 
 1. Check if you have the correct [# OTA index](#ota-index)
-2. Read [changelog_fw.md](./changelog_fw.md)
+2. Read [changelog_fw.md](./changelog_fw.md) (dimmers: also [changelog_home_dimmer.md](./changelog_home_dimmer.md))
 3. Remember your configurations and binds  
   (In case update erases them - if mentioned in step 2)
 4. Ensure **strong signal**  
@@ -67,7 +86,8 @@ This page describes **converting** and **updating** supported devices **wireless
 6. Optionally, tweak Z2M settings for [# Faster OTA updates](#faster-ota-updates)
 7. **Check** for updates (blue cloud button) 
 8. **Start** the update (red download button) 
-9. **Re-download** the custom [# Quirks / Converters / Extensions](#quirks--converters--extensions) and restart ZHA / Z2M
+9. **Re-download** the custom [# Quirks / Converters / Extensions](#quirks--converters--extensions) and restart ZHA / Z2M  
+  (TS110E: before the update, see [ts110e.md](./ts110e.md#updating-a-unit-that-runs-an-earlier-build))
 10. **Interview** the device **`i`**  
 ⤷ option missing from ZHA, remove and re-pair if needed  
 (updates endpoints, clusters and identifiers)
@@ -89,12 +109,22 @@ scenes, groups and settings: no pairing again.
    (`...-to1m.zigbee`, shown as `1.2.0-ebfc1d3d`).
 2. When the device is back, **Check** for updates again: now the current build is offered.
    **Start** it.
-3. Do steps 9-12 above (the converter, interview, reconfigure).
+3. Do steps 9-12 above (the converter, interview, reconfigure). **Take the converter from the
+   fork's build branch**, not from upstream's main: [`switch_custom.js`](https://github.com/patapovich/tuya-zigbee-switch/tree/home-dimmer_build/zigbee2mqtt/converters).
+   Upstream's file has no dimmer definitions: with it Zigbee2MQTT shows the module as
+   unsupported, and Home Assistant deletes and re-creates its entities.
 
 What to know before you start:
 
 - **It is one way.** A build before 1.2.0 cannot be installed over the air after the first
   update; going back takes a wired flash ([flashing/](./flashing/)).
+- **The module needs 1 MB of flash.** Every ZDMS16-2 seen so far has it. On a 512 KB module the
+  first update does not start up, and only a wired flash brings the module back. To check before
+  you start: read attribute `65365` (0xff55) of `genBasic`, endpoint 1, as described below for
+  `65376`. The third byte must be `20` (0x14, 1 MB), as in `[2,0,20,...]`. With `19` (0x13,
+  512 KB) do not update, and please open an issue.
+- **Do not skip the transition build** by setting the new image type with an `i47123` token in
+  `device_config`: the 1.2.0 image then starts empty, without the network and the settings.
 - **Do the second update soon.** The transition build is only the step between: it has no
   `mcu_flasher` (the install and bootloader update of the dimming MCU) and none of the features
   that came with 1.2.0. An `mcu_flasher` job that was armed stays armed and goes on after the
@@ -104,7 +134,9 @@ What to know before you start:
   copy and only then erases the old one. A power cut in the middle is safe: it tries again at
   the next start-up.
 - **To check the result**, read attribute `65376` (0xff60) of cluster `genBasic`, endpoint 1 (in
-  Zigbee2MQTT: the device's Dev console). The answer is a list of bytes. The second byte is
+  Zigbee2MQTT: the device's Dev console, or publish
+  `{"read":{"cluster":"genBasic","attributes":[65376]}}` to `zigbee2mqtt/<device name>/set`; the
+  answer comes in Zigbee2MQTT's log as `Read result of 'genBasic'`). The answer is a list of bytes. The second byte is
   what this start-up did (`1`: it copied the old layout's data, `0`: nothing left to do, `4`: it
   finished the clean-up) and the third what the module runs on (`1`: the data copied from the
   old layout). Right after the first update a good answer looks like
@@ -139,9 +171,10 @@ What was tested before 1.2.0 went out, and what was not:
   stand-in for the factory firmware (a factory MCU cannot be copied), and the bootloader update
   from v2 to v3 with the public build's own v2 and Open Dimmer 2.2.6.
 - **A sleepy remote joining through** a module on 1.2.0.
-- **Not tested:** the boards and names marked untested or experimental (no unit of them has been
-  converted), and a module with 512 KB of flash (none has been seen: the new layout does not
-  start on one).
+- **Not tested:** no unit has been converted of the untested names (ZDMS16-1 and `fjms2pi9`:
+  offered by the default index, with a warning) or of the experimental TS110E names (offered
+  only by the experimental index); and a module with 512 KB of flash (none has been seen: the
+  new layout does not start on one).
 
 # OTA index
 
@@ -258,6 +291,28 @@ https://raw.githubusercontent.com/romasku/tuya-zigbee-switch/refs/heads/main/zig
 </details>
 <br>
 
+### Dimmers (fork builds)
+
+The AVATTO ZDMS16-2 / ZDMS16-1 and TS110E builds are not in the indexes above. Their index is on
+the fork's build branch:
+
+```
+https://raw.githubusercontent.com/patapovich/tuya-zigbee-switch/home-dimmer_build/zigbee2mqtt/ota/index_router.json
+```
+
+- Router builds only. `index_router-FORCE.json` next to it is for modules that already run the
+  custom firmware.
+- `index_router-EXPERIMENTAL.json`: the same plus the conversions for TS110E names nobody has
+  converted ([ts110e.md](./ts110e.md#other-names-experimental)). Not for normal use.
+- The converter comes from the same branch: [`switch_custom.js`](https://github.com/patapovich/tuya-zigbee-switch/tree/home-dimmer_build/zigbee2mqtt/converters).
+  The files on upstream's main do not know the dimmers.
+- Zigbee2MQTT takes one override index, and this one lists only the dimmers: with other devices
+  of this firmware in the network, merge it with upstream's into one local file
+  ([how](https://github.com/patapovich/open-dimmer/blob/main/docs/INSTALL.md#other-tuya-zigbee-switch-devices)).
+- The whole way from the stock firmware: AVATTO ZDMS16-2 (conversion, the two wires, Open
+  Dimmer): [Open Dimmer INSTALL.md](https://github.com/patapovich/open-dimmer/blob/main/docs/INSTALL.md). TS110E: [ts110e.md](./ts110e.md).
+
+
 > [!NOTE]  
 > The custom OTA index appends to the original Z2M index.  
 > So your other Zigbee devices will still receive updates normally.
@@ -301,6 +356,7 @@ Custom quirks / converters / extensions:
 <summary> Z2M steps </summary>  
 
 1. (Re)download them from [`zigbee2mqtt/converters/`][converters] (main branch)  
+  ⤷ dimmers (ZDMS16-2 / ZDMS16-1, TS110E): from the [fork's build branch](https://github.com/patapovich/tuya-zigbee-switch/tree/home-dimmer_build/zigbee2mqtt/converters) instead  
 2. Create the `external_converters/` folder in `zigbee2mqtt/` or `data/`  
 _The path differs depending on version/installation method. The parent folder must already exist._  
 The new folder should be at the same level with coordinator_backup.json.  
