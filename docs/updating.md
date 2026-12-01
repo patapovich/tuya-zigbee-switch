@@ -310,9 +310,9 @@ https://raw.githubusercontent.com/patapovich/tuya-zigbee-switch/home-dimmer_buil
   The files on upstream's main do not know the dimmers.
 - Zigbee2MQTT takes one override index, and this one lists only the dimmers: with other devices
   of this firmware in the network, merge it with upstream's into one local file
-  ([how](https://github.com/patapovich/open-dimmer/blob/main/docs/INSTALL.md#other-tuya-zigbee-switch-devices)).
+  ([how](https://github.com/patapovich/open-dimmer/blob/main/docs/INSTALL-ZDMS16-2.md#other-tuya-zigbee-switch-devices)).
 - The whole way from the stock firmware: AVATTO ZDMS16-2 (conversion, the two wires, Open
-  Dimmer): [Open Dimmer INSTALL.md](https://github.com/patapovich/open-dimmer/blob/main/docs/INSTALL.md). TS110E: [ts110e.md](./ts110e.md).
+  Dimmer): [Open Dimmer INSTALL-ZDMS16-2.md](https://github.com/patapovich/open-dimmer/blob/main/docs/INSTALL-ZDMS16-2.md). TS110E: [ts110e.md](./ts110e.md).
 
 
 > [!NOTE]  
