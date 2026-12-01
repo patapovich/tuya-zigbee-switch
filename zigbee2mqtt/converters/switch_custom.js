@@ -3,14 +3,110 @@ const {
     enumLookup,
     deviceEndpoints,
     onOff,
+    light,
     text,
     binary,
     windowCovering,
 } = require("zigbee-herdsman-converters/lib/modernExtend");
 const {assertString} = require("zigbee-herdsman-converters/lib/utils");
+const globalStore = require("zigbee-herdsman-converters/lib/store");
 const reporting = require("zigbee-herdsman-converters/lib/reporting");
 const constants = require("zigbee-herdsman-converters/lib/constants");
 const Zcl = require('zigbee-herdsman').Zcl;
+const exposesLib = require("zigbee-herdsman-converters/lib/exposes");
+const e = exposesLib.presets;
+const ea = exposesLib.access;
+
+/* A secondary-MCU version as the module reports it in Basic 0xff12 ("x.y.z",
+ * or "x.y.z own" once it has identified the MCU as Open Dimmer: " own" is the
+ * module's marker for it), not the "" or "0.0.0" it answers right after a
+ * restart, before the MCU has told it. Users see the version without the
+ * marker (mcu_version) and the firmware's name (mcu_firmware). */
+const realMcuVersion = (v) => typeof v === "string" && /^\d+\.\d+\.\d+( own)?$/.test(v) && !v.startsWith("0.0.0");
+
+// A version as mcu_version shows it: "x.y.z own" -> "x.y.z", others as they are.
+const shownMcuVersion = (v) => (typeof v === "string" ? v.replace(/^(\d+\.\d+\.\d+) own$/, "$1") : v);
+
+/* The version that says what the MCU is: the newest real one (latest), else
+ * the last one kept (kept, device.meta). Open Dimmer is sticky: a bare 2.x or
+ * later does not replace a kept "x.y.z own", because the module reports Open
+ * Dimmer without the marker when it could not identify it (a lost identity
+ * answer). Only a version below 2.x (a stock MCU) means the MCU really changed. */
+const mcuVersionOf = (latest, kept) => {
+    if (!realMcuVersion(latest)) return realMcuVersion(kept) ? kept : undefined;
+    const bareOwnMajor = !latest.endsWith(" own") && Number(latest.split(".")[0]) >= 2;
+    if (bareOwnMajor && realMcuVersion(kept) && kept.endsWith(" own")) return kept;
+    return latest;
+};
+
+/* Major version of the Open Dimmer firmware on the secondary MCU, as last
+ * seen: the module reports it as "x.y.z own" (only Open Dimmer answers its
+ * identity query; a stock MCU never gets the marker, whatever its version
+ * number). Kept in the endpoint's attribute cache, else in device.meta
+ * (romasku.mcuVersionMeta). undefined if the MCU does not run Open Dimmer or
+ * is not known yet. */
+const ownMcuVersionNumbers = (device) => {
+    if (!device) return undefined;
+    let cached;
+    try {
+        cached = device.getEndpoint(1)?.clusters?.genBasic?.attributes?.[0xff12];
+    } catch (error) {
+        cached = undefined;
+    }
+    return ownVersionNumbers(mcuVersionOf(cached, device.meta?.mcuVersion));
+};
+const ownMcuMajorOf = (device) => ownMcuVersionNumbers(device)?.[0];
+
+// Whether the MCU is known to be another one than Open Dimmer (a real version kept that is
+// not "x.y.z own"); false while no version is known yet.
+const knownNotOwnMcu = (device) => {
+    if (!device) return false;
+    let cached;
+    try {
+        cached = device.getEndpoint(1)?.clusters?.genBasic?.attributes?.[0xff12];
+    } catch (error) {
+        cached = undefined;
+    }
+    const v = mcuVersionOf(cached, device.meta?.mcuVersion);
+    return realMcuVersion(v) && ownVersionNumbers(v) === undefined;
+};
+
+// [major, minor, patch] of an "x.y.z own" version, else undefined.
+const ownVersionNumbers = (v) => {
+    const m = typeof v === "string" ? /^(\d+)\.(\d+)\.(\d+) own$/.exec(v) : null;
+    return m ? m.slice(1).map(Number) : undefined;
+};
+
+// Whether an Open Dimmer version ([major, minor, patch]) is at least minMcu: a major (2),
+// "major.minor" ("2.2", the settings of Open Dimmer 2.2.0) or "major.minor.patch" ("2.1.14").
+const ownVersionAtLeast = (numbers, minMcu) => {
+    if (!numbers) return false;
+    const want = String(minMcu).split(".").map(Number);
+    for (let i = 0; i < 3; i++) {
+        if ((numbers[i] ?? 0) !== (want[i] ?? 0)) return (numbers[i] ?? 0) > (want[i] ?? 0);
+    }
+    return true;
+};
+
+// Whether the settings of Open Dimmer (from version minMcu) are shown: device
+// option open_dimmer_settings auto (identified as Open Dimmer) / show / hide.
+// own_mcu_settings is its old name, still read when the new one is not set.
+const ownMcuShown = (device, options, minMcu) => {
+    const mode = options?.open_dimmer_settings ?? options?.own_mcu_settings ?? "auto";
+    if (!device || device.isDummyDevice || mode === "show") return true;
+    if (mode === "hide") return false;
+    return ownVersionAtLeast(ownMcuVersionNumbers(device), minMcu);
+};
+
+// Open Dimmer 2.2.0 (build 500): countdown, wall switch mode, level after a power cut, start
+// boost, identify, health report. The module sends none of them to an older MCU.
+const OPEN_DIMMER_2_2 = "2.2";
+
+// Name of the endpoint a message came from (the deviceEndpoints mapping).
+const endpointNameOf = (model, msg) => {
+    const map = typeof model.endpoint === "function" ? model.endpoint(msg.device) : {};
+    return Object.keys(map).find((name) => map[name] === msg.endpoint.ID);
+};
 
 /********************************************************************
   This file (`switch_custom.js`) is generated. 
@@ -84,7 +180,7 @@ const romasku = {
     longPressDuration: (name, endpointName) =>
         numeric({
             name,
-            endpointNames: [endpointName],
+            endpointNames: endpointName ? [endpointName] : undefined,
             cluster: "genOnOffSwitchCfg",
             attribute: { ID: 0xff03, type: 0x21 }, // uint16
             description: "What duration is considerd to be long press",
@@ -95,10 +191,10 @@ const romasku = {
     levelMoveRate: (name, endpointName) =>
         numeric({
             name,
-            endpointNames: [endpointName],
+            endpointNames: endpointName ? [endpointName] : undefined,
             cluster: "genOnOffSwitchCfg",
             attribute: { ID: 0xff04, type: 0x20 }, // uint8
-            description: "Level (dim) move rate in steps per ms",
+            description: "Level (dim) move rate of a hold, in levels per second",
             valueMin: 1,
             valueMax: 255,
             entityCategory: "config",
@@ -171,28 +267,339 @@ const romasku = {
             access: "ALL",
             entityCategory: "config",
         }),
-    multiPressResetCount: (name, endpointName) =>
+    // hk: the ZH-Z06 dimmers, whose virtual MCU counts the wall switch presses as Open Dimmer does.
+    multiPressResetCount: (name, endpointName, hk = false) =>
         numeric({
             name,
-            endpointNames: [endpointName],
+            endpointNames: endpointName ? [endpointName] : undefined,
             cluster: "genBasic",
             attribute: { ID: 0xff02, type: 0x20 }, // uint8
-            description: "Number of consecutive presses to trigger factory reset (0 = disabled)",
+            description: hk
+                ? "Presses (closures) of one wall switch, each within 10 s of the first, that make the module leave its network and pair again; its channel blinks 3 s first (0 = never; 1..7 act as 8; not a wall switch whose switch_mode is off)"
+                : "Number of consecutive presses to trigger factory reset (0 = disabled)",
             valueMin: 0,
             valueMax: 255,
             entityCategory: "config",
         }),
-    deviceConfig: (name, endpointName) =>
+    dpConfig: (name, endpointName) =>
+        text({
+            name,
+            endpointName,
+            access: "ALL",
+            cluster: "genBasic",
+            attribute:  { ID: 0xff11, type: 0x44 }, // long str
+            description: "Tuya datapoint to attribute map. Separate from device_config because a single ZCL write caps at ~74 characters.",
+            zigbeeCommandOptions: {timeout: 30_000},
+            validate: (value) => {
+                assertString(value);
+                if (value.length > 256) throw new Error("Length of dp config is greater than 256");
+                if (value.length && !value.endsWith(";")) throw new Error("Should end with ;");
+                for (const part of value.split(";").filter((p) => p.length)) {
+                    if (!/^[0-9A-Fa-f]{2}[BEV][0-9A-Fa-f]{2}$/.test(part)) {
+                        throw new Error(`Datapoint entry ${part} is invalid. Use <dp:2hex><B|E|V><attr:2hex>, e.g. 24B22`);
+                    }
+                }
+            },
+        }),
+    // hk: the ZH-Z06 dimmers, whose module is a virtual MCU in front of the factory dimming MCU:
+    // the version is the virtual MCU's (its fixed 1.0.0), not of the chip that drives the outputs.
+    // hk = "klt": a board of the klt line, whose dimming MCU has not been seen (no chip name).
+    mcuVersion: (name, endpointName, hk = false) => {
+        const result = text({
+            name,
+            endpointName,
+            access: "STATE_GET",
+            cluster: "genBasic",
+            attribute:  { ID: 0xff12, type: 0x42 }, // char str
+            description: hk
+                ? `Version of the module's virtual MCU, the interface between the dimmer endpoints and the dimming MCU (always 1.0.0). The dimming MCU${hk === "klt" ? "" : " (HK32F030M)"} runs its factory firmware, which tells no version`
+                : "Firmware version of the secondary MCU (the chip that drives the outputs)",
+            entityCategory: "diagnostic",
+        });
+        result.exposes = result.exposes.map((expose) => expose.withLabel("MCU version"));
+        // The version alone, without the module's Open Dimmer marker (that is
+        // mcu_firmware). Only the published value changes: msg.data, which the
+        // other converters read, keeps the raw "x.y.z own". On the device (no
+        // endpoint) only endpoint 1's Basic cluster carries it, as for mcu_firmware.
+        result.fromZigbee = result.fromZigbee.map((converter) => ({
+            ...converter,
+            convert: (model, msg, publish, options, meta) => {
+                if (!endpointName && msg.endpoint?.ID !== 1) return;
+                const r = converter.convert(model, msg, publish, options, meta);
+                if (r) for (const key of Object.keys(r)) r[key] = shownMcuVersion(r[key]);
+                return r;
+            },
+        }));
+        return result;
+    },
+    // Which firmware the secondary MCU runs (device level), from the same
+    // version reports as mcu_version: Open Dimmer when the module has
+    // identified it (sticky as in mcuVersionOf), else the stock Tuya firmware.
+    // Nothing while the version is not known ("" or 0.0.0).
+    // Not Open Dimmer yet: an install by the module's SWD master (status Basic
+    // 0xff50, mcu_flasher.c) that waits for a power cycle, runs or failed is
+    // told here too, whatever the device option mcu_flasher says: with the
+    // wires soldered before the conversion the factory MCU holds its SWD pins
+    // until the module is power-cycled, and nothing else would show it. The
+    // last such state is kept in device.meta.mcuInstall.
+    mcuFirmware: () => {
+        const installNote = (raw) => {
+            const b = Buffer.from(raw);
+            if (b.length < 47 || b[0] !== 2 || b[2] !== 5) return null;   // not an install
+            return {1: "installing Open Dimmer",
+                    3: "Open Dimmer install failed (device option mcu_flasher: show tells why)",
+                    5: "power-cycle the module to install Open Dimmer"}[b[1]] ?? null;
+        };
+        return {
+            isModernExtend: true,
+            exposes: [e.text("mcu_firmware", ea.STATE)
+                .withLabel("MCU firmware")
+                .withDescription("Firmware of the secondary MCU (the chip that drives the outputs): Open Dimmer or the stock Tuya firmware; while not Open Dimmer, also an Open Dimmer install that waits for a power cycle, runs or failed")
+                .withCategory("diagnostic")],
+            fromZigbee: [{
+                cluster: "genBasic",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    const raw = msg.data?.[0xff12];
+                    const status = msg.data?.[0xff50];
+                    if (msg.endpoint?.ID !== 1 || (!realMcuVersion(raw) && status === undefined)) return;
+                    if (status !== undefined && msg.device) {
+                        const note = installNote(status);
+                        if ((msg.device.meta?.mcuInstall ?? null) !== note) {
+                            msg.device.meta.mcuInstall = note ?? undefined;
+                            msg.device.save();
+                        }
+                    }
+                    const v = mcuVersionOf(raw, msg.device?.meta?.mcuVersion);
+                    if (v?.endsWith(" own")) return {mcu_firmware: "Open Dimmer"};
+                    const note = msg.device?.meta?.mcuInstall;
+                    if (note) return {mcu_firmware: v ? `Tuya (stock): ${note}` : note};
+                    if (v) return {mcu_firmware: "Tuya (stock)"};
+                },
+            }],
+        };
+    },
+    // The module's factory identity (Basic 0xff59 on endpoint 1, device level): the
+    // manufacturer name of the factory Zigbee firmware and the factory MCU's version, which
+    // the module keeps over the conversion (src/zigbee/factory_identity.h). Empty while not
+    // known; an older build has no such attribute. hk: the TS110E's (its factory dimming MCU
+    // never tells a version: the name alone).
+    factoryIdentity: (hk = false) => {
+        const result = text({
+            name: "factory_identity",
+            access: "STATE_GET",
+            cluster: "genBasic",
+            attribute: { ID: 0xff59, type: 0x42 }, // char str
+            description: hk
+                ? "What the module was from the factory: the manufacturer name of its factory Zigbee firmware, kept by the module over the conversion (empty while not known, e.g. on a build before it; the factory dimming MCU tells no version)"
+                : "What the module was from the factory: the manufacturer name of its factory Zigbee firmware and the factory MCU's version, kept by the module over the conversion (empty while not known)",
+            entityCategory: "diagnostic",
+        });
+        result.exposes = result.exposes.map((expose) => expose.withLabel("Factory identity"));
+        result.fromZigbee = result.fromZigbee.map((converter) => ({
+            ...converter,
+            convert: (model, msg, publish, options, meta) => {
+                if (msg.endpoint?.ID !== 1) return;
+                return converter.convert(model, msg, publish, options, meta);
+            },
+        }));
+        return result;
+    },
+    // Whether the module sends its own network commands NWK-secured (Basic 0xff5d on endpoint 1,
+    // device level; src/zigbee/nwk_sec.h). The Telink stack secures them only while a flag of
+    // its security record is set; a record that lost it kept them unsecured through every
+    // restart and join, and routers of this firmware drop such frames, so the coordinator lost
+    // its routes to the module. The module checks the flag at every start-up and join and puts
+    // it back: repaired_at_start / repaired_at_join say it had to (until its next restart).
+    // tc_link_key_stale (src/zigbee/tclk_check.h): while the coordinator had joining open
+    // through the module (its permit for all or via the module alone), it answered none of the
+    // last 3 devices that tried to join through the module, which it does when it cannot decrypt
+    // the module's Update Device (a trust centre link key it no longer holds); the module
+    // reports it, and the next answer or a join of its own ends it. Joining opened by another
+    // router is not judged (the coordinator itself may refuse the joins then). tclkCheck: the module's build has that check (the TS110E, and the ZDMS16-2
+    // on the 1 MB map from the build after the transition; its transition and its 512 KB-map
+    // builds leave it out, for room on the 512 KB map, and never report the value). Without it
+    // the description leaves the value out, which stays in the list (the entity's options).
+    // An older build has no such attribute: no value.
+    nwkCommandSecurity: (tclkCheck = false) => {
+        const values = ["unsecured", "secured", "repaired_at_start", "repaired_at_join", "tc_link_key_stale"];
+        const expose = e.enum("nwk_command_security", ea.STATE_GET, values)
+            .withLabel("Network command security")
+            .withDescription("Whether the network commands the module sends (link status, route discovery) are secured. repaired_at_start / repaired_at_join: they were unsecured, which other routers drop, and the module repaired it at its start-up or at a join (shown until its next restart); unsecured: a network without network security" + (tclkCheck ? "; tc_link_key_stale: while the coordinator had joining open through the module (permit join for all or via the module), the coordinator answered none of the last 3 devices that tried to join through the module, most likely because it no longer has the module's trust centre link key; it ends at the next answer. If devices still cannot join through the module, re-pair the module" : ""))
+            .withCategory("diagnostic");
+        return {
+            isModernExtend: true,
+            exposes: [expose],
+            fromZigbee: [{
+                cluster: "genBasic",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    const raw = msg.data?.[0xff5d];
+                    if (msg.endpoint?.ID !== 1 || values[raw] === undefined) return;
+                    return {nwk_command_security: values[raw]};
+                },
+            }],
+            toZigbee: [{
+                key: ["nwk_command_security"],
+                convertGet: async (entity, key, meta) => {
+                    await meta.device.getEndpoint(1).read("genBasic", [0xff5d]);
+                },
+            }],
+        };
+    },
+    mcuVersionMeta: () => ({
+        isModernExtend: true,
+        fromZigbee: [{
+            cluster: "genBasic",
+            type: ["attributeReport", "readResponse"],
+            convert: (model, msg) => {
+                // Keep the last real version: right after a restart the module
+                // answers "" until the MCU has told it, and a bare 2.x may be
+                // Open Dimmer not yet identified (mcuVersionOf). Neither must
+                // hide the Open Dimmer settings.
+                if (!msg.device) return;
+                const v = mcuVersionOf(msg.data?.[0xff12], msg.device.meta?.mcuVersion);
+                if (v !== undefined && msg.device.meta?.mcuVersion !== v) {
+                    msg.device.meta.mcuVersion = v;
+                    msg.device.save();
+                }
+            },
+        }],
+    }),
+    // Settings only the Open Dimmer firmware has. auto shows them once the MCU
+    // has reported a new enough Open Dimmer version (exposes are rebuilt when
+    // Zigbee2MQTT restarts or this option changes). Read with the fallback to
+    // the old option name own_mcu_settings (ownMcuShown).
+    ownMcuOption: () => ({
+        isModernExtend: true,
+        options: [
+            e.enum("open_dimmer_settings", ea.SET, ["auto", "show", "hide"])
+                .withLabel("Open Dimmer settings")
+                .withDescription("Settings that only the Open Dimmer firmware has (dimming curve, fade and hold, per-channel power-on behavior, wall switch gestures). auto (default): shown once the module has identified the dimming MCU as Open Dimmer (mcu_firmware); show: always; hide: never"),
+        ],
+    }),
+    // Enum datapoint attribute (Basic 0xffXX on endpoint 1) exposed on the
+    // endpoint of the channel it belongs to.
+    ownMcuEnum: ({name, endpointName, attrId, lookup, description, minMcu}) => {
+        const expose = e.enum(name, ea.ALL, Object.keys(lookup))
+            .withEndpoint(endpointName)
+            .withDescription(description)
+            .withCategory("config");
+        const property = `${name}_${endpointName}`;
+        return {
+            isModernExtend: true,
+            exposes: [(device, options) => {
+                if (!minMcu) return [expose];      // not tied to Open Dimmer
+                return ownMcuShown(device, options, minMcu) ? [expose] : [];
+            }],
+            fromZigbee: [{
+                cluster: "genBasic",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg, publish, options) => {
+                    if (msg.endpoint.ID !== 1 || msg.data?.[attrId] === undefined) return;
+                    // A stock MCU has no such setting: the module answers 0.
+                    if (minMcu && !ownMcuShown(msg.device, options, minMcu)) return;
+                    const v = msg.data[attrId];
+                    const key = Object.keys(lookup).find((k) => lookup[k] === v);
+                    return {[property]: key ?? v};
+                },
+            }],
+            toZigbee: [{
+                key: [name],
+                endpoints: [endpointName],
+                convertSet: async (entity, key, value, meta) => {
+                    if (!Object.prototype.hasOwnProperty.call(lookup, value)) throw new Error(`${name}: one of ${Object.keys(lookup).join(", ")}`);
+                    await meta.device.getEndpoint(1).write("genBasic", {[attrId]: {value: lookup[value], type: Zcl.DataType.ENUM8}});
+                    return {state: {[key]: value}};
+                },
+                convertGet: async (entity, key, meta) => {
+                    await meta.device.getEndpoint(1).read("genBasic", [attrId]);
+                },
+            }],
+        };
+    },
+    // Value datapoint attribute (Basic 0xffXX on endpoint 1, uint32) exposed on
+    // the endpoint of the channel it belongs to, shown like ownMcuEnum.
+    // divisor: shown = attribute / divisor (1000: an attribute in ms shown in s); valueMin and
+    // valueMax are the attribute's. valueStep: the step shown.
+    ownMcuNumeric: ({name, endpointName, attrId, description, valueMin, valueMax, unit, minMcu, divisor = 1, valueStep}) => {
+        let expose = e.numeric(name, ea.ALL)
+            .withEndpoint(endpointName)
+            .withValueMin(valueMin / divisor)
+            .withValueMax(valueMax / divisor)
+            .withDescription(description)
+            .withCategory("config");
+        if (unit) expose = expose.withUnit(unit);
+        if (valueStep !== undefined) expose = expose.withValueStep(valueStep);
+        const property = `${name}_${endpointName}`;
+        return {
+            isModernExtend: true,
+            exposes: [(device, options) => (!minMcu || ownMcuShown(device, options, minMcu) ? [expose] : [])],
+            fromZigbee: [{
+                cluster: "genBasic",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg, publish, options) => {
+                    if (msg.endpoint.ID !== 1 || msg.data?.[attrId] === undefined) return;
+                    if (minMcu && !ownMcuShown(msg.device, options, minMcu)) return;   // as ownMcuEnum
+                    return {[property]: msg.data[attrId] / divisor};
+                },
+            }],
+            toZigbee: [{
+                key: [name],
+                endpoints: [endpointName],
+                convertSet: async (entity, key, value, meta) => {
+                    const n = value === "" || value === null ? NaN : Number(value);
+                    const v = Math.round(n * divisor);
+                    if (!Number.isFinite(n) || (divisor === 1 && !Number.isInteger(n)) || v < valueMin || v > valueMax) {
+                        throw new Error(divisor === 1 ? `${name}: an integer ${valueMin}..${valueMax}`
+                                                      : `${name}: ${valueMin / divisor}..${valueMax / divisor}${unit ? ` ${unit}` : ""}`);
+                    }
+                    await meta.device.getEndpoint(1).write("genBasic", {[attrId]: {value: v, type: Zcl.DataType.UINT32}});
+                    return {state: {[key]: v / divisor}};
+                },
+                convertGet: async (entity, key, meta) => {
+                    await meta.device.getEndpoint(1).read("genBasic", [attrId]);
+                },
+            }],
+        };
+    },
+    deviceConfigExt: (name, endpointName) =>
+        text({
+            name,
+            endpointName,
+            access: "ALL",
+            cluster: "genBasic",
+            attribute:  { ID: 0xff16, type: 0x44 }, // long str
+            description: "Overflow for device_config: a single ZCL write caps at ~74 characters, so a config string longer than that has to be split, with the remainder written here. Appended onto device_config in RAM before it is parsed, so the result is identical to one long string -- only the over-the-air write needs to happen in two parts.",
+            zigbeeCommandOptions: {timeout: 30_000},
+            validate: (value) => {
+                assertString(value);
+                if (value.length > 256) throw new Error("Length of device_config_ext is greater than 256");
+                if (value.length && !value.endsWith(";")) throw new Error("Should end with ;");
+            },
+            entityCategory: "config",
+        }),
+    // hk: a ZH-Z06 dimmer (TS110E), whose config must keep its HK token: without it the module
+    // sends Tuya frames to the factory dimming MCU, which takes level frames only (the light
+    // stops working, with no error), and its wall switches, button and LED are not read.
+    // hk = 3: a one-channel board of that family, whose token has three pins (no S2); its
+    // build takes no other form.
+    deviceConfig: (name, endpointName, hk = false) =>
         text({
             name,
             endpointName,
             access: "ALL",
             cluster: "genBasic",
             attribute:  { ID: 0xff00, type: 0x44 }, // long str
-            description: "Current configuration of the device",
+            description: hk
+                ? "Current configuration of the device. Keep its HK token (the dimming MCU's link, the wall switches, the button and the LED): a config without it is refused"
+                : "Current configuration of the device",
             zigbeeCommandOptions: {timeout: 30_000},
             validate: (value) => {
                 assertString(value);
+                if (hk && !value.split(";").slice(2).some((part) => part.startsWith("HK"))) {
+                    throw new Error(`Keep the HK token (e.g. ${hk === 3 ? "HKB4C3C2" : "HKB4C0C3C2"}): without it the dimming MCU gets frames it does not take and the light stops working. A config split with device_config_ext: the HK token in this part`);
+                }
                 
                 const validatePin = (pin) => {
                     const validPins = [
@@ -211,12 +618,72 @@ const romasku = {
                 for (const part of parts.slice(2)) {
                     if (part == 'SLP') {
                         continue;   
+                    } else if (part == 'DR') {
+                        continue;   // dimmer levels raw (no min..max scaling)
+                    } else if (part.startsWith('LP')) {
+                        if (!/^LP\d+$/.test(part)) {
+                            throw new Error(`Latching pulse option ${part} is invalid. Use LP<N>, e.g. LP100`);
+                        }
+                    } else if (part.startsWith('DM')) {
+                        if (!/^DM\d+$/.test(part)) {
+                            throw new Error(`Dimmer count option ${part} is invalid. Use DM<N>, e.g. DM2`);
+                        }
                     } else if (part[0] == 'D') {
                         if (!/^D\d+$/.test(part)) {
                             throw new Error(`Debounce option ${part} is invalid. Use D<N>, e.g. D100 or D0`);
                         }
                     } else if (part.startsWith('BT')) {
                         validatePin(part.slice(2,4));
+                    } else if (part.startsWith('ST')) {
+                        if (!/^ST[0-9A-Fa-f]{2}$/.test(part)) {
+                            throw new Error(`Datapoint ${part} is invalid. Use ST<hh>, e.g. ST01`);
+                        }
+                    } else if (part.startsWith('SW')) {
+                        // SWD pins towards the secondary MCU: SW<clk><dio>, e.g. SWD3D7
+                        if (part.length != 6) {
+                            throw new Error(`SWD pins ${part} are invalid. Use SW<clk><dio>, e.g. SWD3D7`);
+                        }
+                        validatePin(part.slice(2,4));
+                        validatePin(part.slice(4,6));
+                    } else if (part.startsWith('IT')) {
+                        if (!/^IT[0-9A-Fa-f]{2}[124]([0-9A-Fa-f]{2}|[0-9A-Fa-f]{8})$/.test(part)) {
+                            throw new Error(`Datapoint init ${part} is invalid. Use IT<hh><t><v>, e.g. IT67101`);
+                        }
+                    } else if (part.startsWith('RT')) {
+                        // relay driven through the Tuya secondary MCU: RT<hh> (hex DP id)
+                        if (!/^RT[0-9A-Fa-f]{2}([0-9A-Fa-f]{2})?$/.test(part)) {
+                            throw new Error(`Datapoint ${part} is invalid. Use RT<hh> or RT<hh><countdown hh>, e.g. RT18 or RT181E`);
+                        }
+                    } else if (part.startsWith('PT')) {
+                        // device-wide power-on-behaviour datapoint: PT<hh>
+                        // Must come before the P branch below, which is the
+                        // dimmer map and would otherwise swallow it.
+                        if (!/^PT[0-9A-Fa-f]{2}$/.test(part)) {
+                            throw new Error(`Power-on datapoint ${part} is invalid. Use PT<hh>, e.g. PT26`);
+                        }
+                    } else if (part.startsWith('HK')) {
+                        // ZH-Z06 dimmers (TS110E): wall switches, button and LED of the
+                        // virtual MCU, HK<s1><s2><button><led>, e.g. HKB4C0C3C2; a one-channel
+                        // board's (hk = 3): HK<s1><button><led>, e.g. HKB4C3C2
+                        if (hk === 3) {
+                            if (part.length != 8) {
+                                throw new Error(`Dimmer pins ${part} are invalid. This one-channel board uses HK<s1><button><led>, e.g. HKB4C3C2 (its firmware takes no other form: the light would stop working)`);
+                            }
+                        } else if (part.length != 10) {
+                            throw new Error(`Dimmer pins ${part} are invalid. Use HK<s1><s2><button><led>, e.g. HKB4C0C3C2`);
+                        }
+                        for (let i = 2; i < part.length; i += 2) {
+                            validatePin(part.slice(i, i + 2));
+                        }
+                    } else if (part[0] == 'W') {
+                        // UART pins towards the secondary MCU: W<tx><rx>
+                        validatePin(part.slice(1,3));
+                        validatePin(part.slice(3,5));
+                    } else if (part[0] == 'Y') {
+                        // baudrate of that UART
+                        if (!/^Y\d+$/.test(part)) {
+                            throw new Error(`Baudrate ${part} is invalid. Use Y<n>, e.g. Y9600`);
+                        }
                     } else if (part[0] == 'B' || part[0] == 'S') {
                         validatePin(part.slice(1,3));
                         if (!["u", "U", "d", "f"].includes(part[3])) {
@@ -235,10 +702,20 @@ const romasku = {
                         validatePin(part.slice(1,3));
                     } else if(part[0] == 'M') {
                         ;
+                    } else if(part[0] == 'U') {
+                        if (!/^U[0-9A-Fa-f]{2}$/.test(part)) {
+                            throw new Error(`Universal power-on DPID ${part} is invalid. Use U<hh> (hex), e.g. U0E`);
+                        }
                     } else if(part[0] == 'i') {
                         ; // TODO: write validation
+                    } else if (part[0] == 'P') {
+                        // Pxx... per-dimmer DPID mapping; only the 0-based dimmer
+                        // sequence index (2 hex digits) is validated here.
+                        if (!/^P[0-9A-Fa-f]{2}[OLSMX][0-9A-Fa-f]{2}/.test(part)) {
+                            throw new Error(`Dimmer DPID map ${part} is invalid. Use P<idx>O<oo>L<ll>S<ss>M<mm>X<xx> (hex), e.g. P08O01L08`);
+                        }
                     } else {
-                        throw new Error(`Invalid entry ${part}. Should start with one of B, BT, C, D, I, L, M, R, S, SLP, X, i`);
+                        throw new Error(`Invalid entry ${part}. Should start with one of B, BT, C, D, DM, HK, I, IT, L, M, P, PT, R, RT, S, SLP, ST, SW, W, X, Y, Z, i`);
                     }
                 }
             },
@@ -320,7 +797,7 @@ const romasku = {
     coverSwitchLongPressDuration: (name, endpointName) =>
         numeric({
             name,
-            endpointNames: [endpointName],
+            endpointNames: endpointName ? [endpointName] : undefined,
             cluster: 0xFC01,
             attribute: {ID: 0x0005, type: Zcl.DataType.UINT16},
             description: "Threshold in milliseconds to distinguish short press from long press",
@@ -357,7 +834,7 @@ const romasku = {
     coverOpenTime: (name, endpointName) =>
         numeric({
             name,
-            endpointNames: [endpointName],
+            endpointNames: endpointName ? [endpointName] : undefined,
             cluster: "closuresWindowCovering",
             attribute: {ID: 0xff02, type: Zcl.DataType.UINT16},
             description: "Travel time for the OPENING direction (0.1 s precision). " +
@@ -375,7 +852,7 @@ const romasku = {
     coverCloseTime: (name, endpointName) =>
         numeric({
             name,
-            endpointNames: [endpointName],
+            endpointNames: endpointName ? [endpointName] : undefined,
             cluster: "closuresWindowCovering",
             attribute: {ID: 0xff03, type: Zcl.DataType.UINT16},
             description: "Travel time for the CLOSING direction (0.1 s precision). " +
@@ -391,7 +868,7 @@ const romasku = {
     coverOpenDeadzone: (name, endpointName) =>
         numeric({
             name,
-            endpointNames: [endpointName],
+            endpointNames: endpointName ? [endpointName] : undefined,
             cluster: "closuresWindowCovering",
             attribute: {ID: 0xff04, type: Zcl.DataType.UINT16},
             description: "Mechanical deadzone at the OPEN end (100%) as a percentage of " +
@@ -405,7 +882,7 @@ const romasku = {
     coverClosedDeadzone: (name, endpointName) =>
         numeric({
             name,
-            endpointNames: [endpointName],
+            endpointNames: endpointName ? [endpointName] : undefined,
             cluster: "closuresWindowCovering",
             attribute: {ID: 0xff05, type: Zcl.DataType.UINT16},
             description: "Mechanical deadzone at the CLOSED end (0%) as a percentage of " +
@@ -414,6 +891,1016 @@ const romasku = {
             valueMin: 0,
             valueMax: 50,
             unit: "%",
+            entityCategory: "config",
+        }),
+    // hk: the ZH-Z06's virtual MCU, which takes them as Open Dimmer does: one past the other
+    // pushes the other along (equal: a fixed level), so both are read back after a write.
+    dimmerMinLevel: (name, endpointName, hk = false) => romasku.dimmerLimit(
+        numeric({
+            name,
+            endpointNames: endpointName ? [endpointName] : undefined,
+            cluster: "lightingBallastCfg",
+            attribute: "minLevel",
+            description: hk
+                ? "Minimum brightness of the dimmer (kept by the module). With level scaling (default) brightness 1 is this level. Set above max_level it takes max_level along (equal: one fixed level)."
+                : "Minimum brightness of the dimmer (MCU setting). With level scaling (default) brightness 1 is this level.",
+            valueMin: 1,
+            valueMax: 254,
+            entityCategory: "config",
+        }), hk),
+    dimmerMaxLevel: (name, endpointName, hk = false) => romasku.dimmerLimit(
+        numeric({
+            name,
+            endpointNames: endpointName ? [endpointName] : undefined,
+            cluster: "lightingBallastCfg",
+            attribute: "maxLevel",
+            description: hk
+                ? "Maximum brightness of the dimmer (kept by the module). With level scaling (default) brightness 254 is this level. Set below min_level it takes min_level along (equal: one fixed level)."
+                : "Maximum brightness of the dimmer (MCU setting). With level scaling (default) brightness 254 is this level.",
+            valueMin: 1,
+            valueMax: 254,
+            entityCategory: "config",
+        }), hk),
+    // A min / max level extend as it is, or (hk) with both limits read back after its write.
+    dimmerLimit: (extend, hk) => (!hk ? extend : {
+        ...extend,
+        toZigbee: extend.toZigbee.map((c) => ({
+            ...c,
+            convertSet: async (entity, key, value, meta) => {
+                const result = await c.convertSet(entity, key, value, meta);
+                try {
+                    await entity.read("lightingBallastCfg", ["minLevel", "maxLevel"]);
+                } catch (error) {
+                    // not answered now; the next read shows it
+                }
+                return result;
+            },
+        })),
+    }),
+    dimmerOnLevel: (name, endpointName) => {
+        const extend = numeric({
+            name,
+            endpointNames: endpointName ? [endpointName] : undefined,
+            cluster: "genLevelCtrl",
+            attribute: "onLevel",
+            description: "Brightness the light comes on at, from the wall switch or an On command, set without a round trip through the network. 255 = the level it had before.",
+            valueMin: 1,
+            valueMax: 255,
+            entityCategory: "config",
+        });
+        extend.exposes = extend.exposes.map((x) => (typeof x === "function" ? x : x.withPreset("previous", 255, "The brightness it had before")));
+        return extend;
+    },
+    dimmerSwitchType: (name, endpointName) => {
+        const lookup = { toggle: 0, state: 1, momentary: 2 };
+        const extend = enumLookup({
+            name,
+            endpointName,
+            lookup,
+            cluster: "genOnOffSwitchCfg",
+            attribute: "switchType",
+            label: "Wall switch type",
+            description: "The wall switch on this channel's S input: toggle (a rocker switch, every flip toggles the light), state (a rocker switch, its position is on or off), momentary (a push button: a press toggles, a hold dims)",
+            entityCategory: "config",
+        });
+        // ZCL marks switchType read-only and zigbee-herdsman refuses to write it
+        // by name; the firmware accepts the write, so write it by attribute id.
+        // (Overriding genOnOffSwitchCfg with a custom cluster instead left the
+        // cluster nameless in z2m, which crashed the frontend's Bind page.)
+        extend.toZigbee = extend.toZigbee.map((converter) => ({
+            ...converter,
+            convertSet: async (entity, key, value, meta) => {
+                const raw = lookup[value];
+                if (raw === undefined) {
+                    throw new Error(`${key}: invalid value '${value}'`);
+                }
+                await entity.write("genOnOffSwitchCfg", {0x0000: {value: raw, type: Zcl.DataType.ENUM8}});
+                return {state: {[key]: value}};
+            },
+        }));
+        return extend;
+    },
+    // Power-on behaviour of an MCU dimmer that may run Open Dimmer: per
+    // channel with it (DPs 103/104), else one setting for all channels (the
+    // shared DP 14: a write on any endpoint sets every channel).
+    // always: the ZH-Z06's virtual MCU, which has one per channel with any version; the shared
+    // one is kept beside them there (the entity the converted units had): written to every
+    // channel, it shows the first channel's.
+    dimmerPowerOnPerChannel: (dimmerNames, always = false) => {
+        const lookup = {off: 0, on: 1, previous: 255};
+        const names = Object.keys(lookup);
+        const shared = e.enum("power_on_behavior", ea.ALL, names)
+            .withDescription(always
+                ? "Behavior of every channel when power is restored (previous = memory): written to all channels, shows the first one's (each channel also has its own power_on_behavior)"
+                : "Behavior when power is restored (previous = memory), all channels")
+            .withCategory("config");
+        return {
+            isModernExtend: true,
+            // Per channel with Open Dimmer: in each channel's group (dimmerPowerOnChannel).
+            exposes: [(device, options) => (always || !ownMcuShown(device, options, 2) ? [shared] : [])],
+            fromZigbee: [{
+                cluster: "genOnOff",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    const v = msg.data?.startUpOnOff;
+                    const name = endpointNameOf(model, msg);
+                    if (v === undefined || !dimmerNames.includes(name)) return;
+                    const value = names.find((k) => lookup[k] === v) ?? v;
+                    const out = {[`power_on_behavior_${name}`]: value};
+                    if (name === dimmerNames[0]) out.power_on_behavior = value;
+                    return out;
+                },
+            }],
+            toZigbee: [{
+                key: ["power_on_behavior"],
+                convertSet: async (entity, key, value, meta) => {
+                    if (!Object.prototype.hasOwnProperty.call(lookup, value)) throw new Error(`${key}: one of ${names.join(", ")}`);
+                    if (meta.endpoint_name) {
+                        // One channel (Open Dimmer): its own power-on DP.
+                        await entity.write("genOnOff", {startUpOnOff: lookup[value]});
+                        return {state: {[key]: value}};
+                    }
+                    // The shared setting: written on every channel, so it also
+                    // sets every channel of Open Dimmer, which keeps one per
+                    // channel (a stock MCU just gets the same value again).
+                    const map = typeof meta.mapped?.endpoint === "function" ? meta.mapped.endpoint(meta.device) : {};
+                    const channels = dimmerNames.map((name) => [name, map[name] !== undefined ? meta.device.getEndpoint(map[name]) : undefined])
+                        .filter(([, endpoint]) => endpoint);
+                    const state = {[key]: value};
+                    for (const [name, endpoint] of channels.length ? channels : [[undefined, entity]]) {
+                        await endpoint.write("genOnOff", {startUpOnOff: lookup[value]});
+                        if (name) state[`${key}_${name}`] = value;
+                    }
+                    return {state};
+                },
+                convertGet: async (entity) => {
+                    await entity.read("genOnOff", ["startUpOnOff"]);
+                },
+            }],
+        };
+    },
+    // The per-channel power-on expose of one channel (Open Dimmer); its converters
+    // are in dimmerPowerOnPerChannel.
+    // always: the ZH-Z06's virtual MCU (any version).
+    dimmerPowerOnChannel: (endpointName, always = false) => {
+        const expose = e.enum("power_on_behavior", ea.ALL, ["off", "on", "previous"])
+            .withEndpoint(endpointName)
+            .withDescription(always ? "Behavior of this channel when power is restored (previous = memory)"
+                                    : "Behavior of this channel when power is restored (previous = memory; Open Dimmer firmware)")
+            .withCategory("config");
+        return {
+            isModernExtend: true,
+            exposes: [(device, options) => (always || ownMcuShown(device, options, 2) ? [expose] : [])],
+        };
+    },
+    // Wall switch gestures of the Open Dimmer firmware (momentary switch type):
+    // genMultistateInput presentValue on the dimmer endpoint = sequence << 4 |
+    // gesture. The light itself acts on every press regardless.
+    // Open Dimmer 2.2 adds gesture 6, press (fast_press): only its action list has it, so the
+    // list of every other device stays as it was.
+    // always: the ZH-Z06's virtual MCU (any version; the gestures of Open Dimmer 2.2, press too).
+    dimmerGestures: (dimmerNames, always = false) => {
+        const kinds = ["single", "double", "triple", "hold", "release"];
+        const kinds22 = [...kinds, "press"];
+        const description = always
+            ? "Wall switch gesture (momentary switch type, or any type in the detached switch_mode; press: fast_press); in the normal switch_mode the light acts on every press too"
+            : "Wall switch gesture (Open Dimmer firmware, momentary switch type, or any type in the detached switch_mode); in the normal switch_mode the light acts on every press too";
+        const expose = e.action(dimmerNames.flatMap((n) => kinds.map((k) => `${k}_${n}`)))
+            .withDescription(description);
+        const expose22 = e.action(dimmerNames.flatMap((n) => kinds22.map((k) => `${k}_${n}`)))
+            .withDescription(description);
+        const has22 = (device, options) => always || ownMcuShown(device, options, OPEN_DIMMER_2_2);
+        return {
+            isModernExtend: true,
+            exposes: [(device, options) => (has22(device, options) ? [expose22]
+                                            : ownMcuShown(device, options, 2) ? [expose] : [])],
+            fromZigbee: [{
+                cluster: "genMultistateInput",
+                type: ["attributeReport"],
+                convert: (model, msg, publish, options) => {
+                    const name = endpointNameOf(model, msg);
+                    const value = msg.data?.presentValue ?? 0;
+                    const g = value & 0x0f;
+                    const list = has22(msg.device, options) ? kinds22 : kinds;
+                    if (!dimmerNames.includes(name) || g < 1 || g > list.length) return;
+                    // The module sends each gesture report with an APS ACK and sends it again
+                    // when none comes (up to ~7 s later): a copy (the hub's ACK was lost) or a
+                    // late one (an older gesture after a newer one) is no new gesture. Within
+                    // 10 s of the last one taken: the same value again, or a sequence 1..7
+                    // behind it. After that any value counts (the sequence starts over at a
+                    // module restart).
+                    const now = Date.now();
+                    const last = globalStore.getValue(msg.endpoint, "dimmerGestureLast");
+                    if (last && now - last.at < 10000) {
+                        const behind = ((last.value >> 4) - (value >> 4)) & 0x0f;
+                        if ((value & 0xff) === last.value || (behind >= 1 && behind <= 7)) return;
+                    }
+                    globalStore.putValue(msg.endpoint, "dimmerGestureLast", {value: value & 0xff, at: now});
+                    return {action: `${list[g - 1]}_${name}`};
+                },
+            }],
+        };
+    },
+    // A definition's onEvent for a dimmer board: OnLevel lives in the module,
+    // not in the MCU, and a module restart can reset it. It has no reporting
+    // (the module's reporting table is small), so read it again when the
+    // module announces itself after a restart; the page then shows the value
+    // the module really uses.
+    dimmerOnLevelRefresh: (endpointIds) => async (...args) => {
+        // Zigbee2MQTT 2.x passes one event, 1.x (type, data, device, ...).
+        const [first] = args;
+        const type = typeof first === "string" ? first : first?.type;
+        const device = typeof first === "string" ? args[2] : first?.data?.device;
+        if (type !== "deviceAnnounce" || !device) return;
+        for (const id of endpointIds) {
+            try {
+                await device.getEndpoint(id)?.read("genLevelCtrl", ["onLevel"]);
+            } catch (error) {
+                // not answered now; read at the next announce, configure or refresh
+            }
+        }
+    },
+    // A per-channel attribute of Open Dimmer 2.2.0 on the channel's own endpoint: shown, stored
+    // and written like the other Open Dimmer settings (ownMcuShown). attr: its id (or name, for
+    // one zigbee-herdsman knows), type, and what a report means: fromValue(raw) -> published.
+    // merge(entity, raw) -> the value to write (a setting that shares its attribute with others).
+    dimmerOwnAttr: ({expose, endpointName, cluster, attr, type, fromValue, toValue, extraFz, merge,
+                     minMcu = OPEN_DIMMER_2_2, always = false}) => {
+        const property = `${expose.name}_${endpointName}`;
+        // always: a setting of the module itself, with any MCU (not an Open Dimmer one).
+        const shown = (device, options) => always || ownMcuShown(device, options, minMcu);
+        return {
+            isModernExtend: true,
+            exposes: [(device, options) => (shown(device, options) ? [expose] : [])],
+            fromZigbee: [{
+                cluster,
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg, publish, options) => {
+                    if (endpointNameOf(model, msg) !== endpointName || !shown(msg.device, options)) return;
+                    const out = {};
+                    const raw = msg.data?.[attr.name ?? attr.ID] ?? msg.data?.[attr.ID];
+                    if (raw !== undefined) out[property] = fromValue(raw);
+                    Object.assign(out, extraFz?.(msg.data, property) ?? {});
+                    return Object.keys(out).length ? out : undefined;
+                },
+            }],
+            toZigbee: [{
+                key: [expose.name],
+                endpoints: [endpointName],
+                convertSet: async (entity, key, value, meta) => {
+                    // Not shown for this device (a stock MCU, an older Open Dimmer): the
+                    // module would not pass it on, so no state that is not there.
+                    if (!shown(meta.device, meta.options)) throw new Error(`${key}: an Open Dimmer ${minMcu} setting (see open_dimmer_settings)`);
+                    let raw = toValue(value);
+                    if (merge) raw = await merge(entity, raw);
+                    await entity.write(cluster, {[attr.ID]: {value: raw, type}});
+                    return {state: {[key]: fromValue(raw)}};
+                },
+                convertGet: async (entity) => {
+                    await entity.read(cluster, [attr.name ?? attr.ID]);
+                },
+            }],
+        };
+    },
+    // Auto-off (Open Dimmer 2.2.0, DP 6 / 12 by genOnOff 0xff10): the channel goes off that
+    // many seconds after it was set; any off ends it (so an off report publishes 0).
+    // always (the settings below too): the ZH-Z06's virtual MCU, which has them with any version.
+    dimmerCountdown: (endpointName, always = false) => {
+        const expose = e.numeric("countdown", ea.ALL).withEndpoint(endpointName)
+            .withValueMin(0).withValueMax(86400).withUnit("s")
+            .withDescription(always
+                ? "Auto-off: the channel turns off this many seconds after it was set, while on (0 = none; any off ends it; kept until the module restarts)"
+                : "Auto-off: the channel turns off this many seconds after it was set, while on (0 = none; any off ends it; Open Dimmer firmware)");
+        return romasku.dimmerOwnAttr({
+            expose, endpointName, cluster: "genOnOff", attr: {ID: 0xff10}, type: Zcl.DataType.UINT32, always,
+            fromValue: (v) => v,
+            toValue: (value) => {
+                const v = Number(value);
+                if (!Number.isInteger(v) || v < 0 || v > 86400) throw new Error("countdown: an integer 0..86400");
+                return v;
+            },
+            extraFz: (data, property) => (data?.onOff === 0 ? {[property]: 0} : undefined),
+        });
+    },
+    // Wall switch mode (Open Dimmer 2.2.0, DP 162 / 163): normal, detached (the switch only
+    // reports its gestures), off (ignored).
+    dimmerSwitchMode: (endpointName, always = false) => {
+        const lookup = {normal: 0, detached: 1, off: 2};
+        const names = Object.keys(lookup);
+        const expose = e.enum("switch_mode", ea.ALL, names).withEndpoint(endpointName).withLabel("Wall switch mode")
+            .withDescription(always
+                ? "Wall switch: normal (it switches and dims the light), detached (the light only follows the network; the switch's gestures are still reported as action, a toggle or state switch's change as a single; bind_mode auto lets them drive the bound lights) or off (ignored, no network reset by its presses either). The module button works in every mode"
+                : "Wall switch: normal (it switches and dims the light), detached (the light only follows the network; the switch's gestures are still reported as action, a toggle or state switch's change as a single) or off (ignored). Open Dimmer firmware")
+            .withCategory("config");
+        return romasku.dimmerOwnAttr({
+            expose, endpointName, cluster: "genOnOffSwitchCfg", attr: {ID: 0xff10}, type: Zcl.DataType.ENUM8, always,
+            fromValue: (v) => names.find((k) => lookup[k] === v) ?? v,
+            toValue: (value) => {
+                if (!Object.prototype.hasOwnProperty.call(lookup, value)) throw new Error(`switch_mode: one of ${names.join(", ")}`);
+                return lookup[value];
+            },
+        });
+    },
+    // Level after a power cut (Open Dimmer 2.2.0, DP 164 / 165): ZCL StartUpCurrentLevel,
+    // 1..254, 0 the minimum, 255 the previous one. A number throughout (a Home Assistant
+    // number entity), the presets name the two ends; their names are taken when written.
+    dimmerStartupLevel: (endpointName, always = false) => {
+        const presets = {minimum: 0, previous: 255};
+        const expose = e.numeric("current_level_startup", ea.ALL).withEndpoint(endpointName).withLabel("Power-on level")
+            .withValueMin(0).withValueMax(255)
+            .withPreset("minimum", 0, "The channel's minimum brightness")
+            .withPreset("previous", 255, "The brightness it had before")
+            .withDescription(always
+                ? "Brightness after a power cut, 1..254; 0 = the minimum, 255 = the one it had before (whether it comes on is power_on_behavior; a restart of the module alone, e.g. an update, leaves the light as it was)"
+                : "Brightness after a power cut, 1..254; 0 = the minimum, 255 = the one it had before (whether it comes on is power_on_behavior; Open Dimmer firmware)")
+            .withCategory("config");
+        return romasku.dimmerOwnAttr({
+            expose, endpointName, cluster: "genLevelCtrl", attr: {ID: 0x4000, name: "startUpCurrentLevel"},
+            type: Zcl.DataType.UINT8, always,
+            fromValue: (v) => v,
+            toValue: (value) => {
+                if (Object.prototype.hasOwnProperty.call(presets, value)) return presets[value];
+                const v = Number(value);
+                if (!Number.isInteger(v) || v < 0 || v > 255) throw new Error("current_level_startup: 0..255, minimum or previous");
+                return v;
+            },
+        });
+    },
+    // Fade time of the brightness changes without a transition while lit, as the time for
+    // the whole range (Level Control 0xff12, 1/10 s, kept by the module; 0xFFFF unset: the
+    // module's default, the whole range in 2 s, the MCU's own rate). Open Dimmer 2.1.14 and
+    // later (its transition time).
+    // Unset is shown as 2 (s) and a written 2 is stored as unset: the module's default is the
+    // whole range in 2 s at the MCU's own rate, a 2.0 s of its own differs only by the ~6 % the
+    // module computes from the channel's min..max instead of 0..1000. Unset also: the preset
+    // default, an empty value or a negative one.
+    // hk: the ZH-Z06's virtual MCU (any version; unset is its own value there, null, and 2 s is
+    // 2 s: its default is Open Dimmer's own rate, from 0..1000, not min_level..max_level).
+    dimmerBrightnessFadeTime: (endpointName, hk = false) => {
+        if (hk) {
+            const expose = e.numeric("brightness_fade_time", ea.ALL).withEndpoint(endpointName)
+                .withValueMin(0).withValueMax(60).withValueStep(0.1).withUnit("s")
+                .withPreset("default", -1, "Unset: the module's own rate, the whole range in 2 s")
+                .withDescription("Fade time of brightness changes from Zigbee2MQTT / Home Assistant while the light is on, as the time for the whole range from min_level to max_level (a smaller change is quicker), from where the light is. Unset (default; the preset default, an empty or a negative value): the module's own rate, as Open Dimmer's, 2 s for the whole range. 0: at once. A transition (in the message or the device option transition) wins; the wall switch and the module button take the fade settings")
+                .withCategory("config");
+            return romasku.dimmerOwnAttr({
+                expose, endpointName, cluster: "genLevelCtrl", attr: {ID: 0xff12}, type: Zcl.DataType.UINT16,
+                always: true,
+                fromValue: (v) => (v === 0xffff ? null : v / 10),
+                toValue: (value) => {
+                    if (value === "default" || value === "" || value === null || value === undefined) return 0xffff;
+                    const v = Number(value);
+                    if (Number.isNaN(v) || v > 60) throw new Error("brightness_fade_time: 0..60 s, or default (unset)");
+                    return v < 0 ? 0xffff : Math.round(v * 10);
+                },
+            });
+        }
+        const expose = e.numeric("brightness_fade_time", ea.ALL).withEndpoint(endpointName)
+            .withValueMin(0).withValueMax(60).withValueStep(0.1).withUnit("s")
+            .withPreset("default", 2, "The module's default: the whole range in 2 s")
+            .withDescription("Fade time of brightness changes from Zigbee2MQTT / Home Assistant while the light is on, as the time for the whole range (a smaller change is quicker). 2 s is the module's default. A transition (in the message or the device option transition) wins. Open Dimmer 2.1.14 and later")
+            .withCategory("config");
+        return romasku.dimmerOwnAttr({
+            expose, endpointName, cluster: "genLevelCtrl", attr: {ID: 0xff12}, type: Zcl.DataType.UINT16,
+            minMcu: "2.1.14",
+            fromValue: (v) => (v === 0xffff ? 2 : v / 10),
+            toValue: (value) => {
+                if (value === "default" || value === "" || value === null || value === undefined) return 0xffff;
+                const v = Number(value);
+                if (Number.isNaN(v) || v > 60) throw new Error("brightness_fade_time: 0..60 s, or default");
+                return v < 0 || Math.round(v * 10) === 20 ? 0xffff : Math.round(v * 10);
+            },
+        });
+    },
+    // Fast press (Open Dimmer 2.2.0, DP 170 / 171 by genOnOffSwitchCfg 0xff11): in the
+    // detached switch_mode a momentary switch's press is reported at once (action press_*).
+    dimmerFastPress: (endpointName, always = false) => {
+        const expose = e.binary("fast_press", ea.ALL, true, false).withEndpoint(endpointName).withLabel("Wall switch fast press")
+            .withDescription(always
+                ? "In the detached switch_mode a momentary switch's press is reported at once as action press (no single / double / triple then; hold and release as before)"
+                : "In the detached switch_mode a momentary switch's press is reported at once as action press (no single / double / triple then; hold and release as before; Open Dimmer firmware)")
+            .withCategory("config");
+        return romasku.dimmerOwnAttr({
+            expose, endpointName, cluster: "genOnOffSwitchCfg", attr: {ID: 0xff11}, type: Zcl.DataType.BOOLEAN, always,
+            fromValue: (v) => v === 1 || v === true,
+            toValue: (value) => {
+                if (value === true || value === "ON" || value === "true") return 1;
+                if (value === false || value === "OFF" || value === "false") return 0;
+                throw new Error("fast_press: true or false");
+            },
+        });
+    },
+    // A double tap (Open Dimmer 2.2.8, DP 180 bit 2 / 3 by genOnOffSwitchCfg 0xff16): the light to
+    // its maximum (true, the default), or the plain toggles (false).
+    // always: the ZH-Z06's virtual MCU (any version).
+    dimmerDoubleTapFull: (endpointName, always = false) => {
+        const expose = e.binary("double_tap_full", ea.ALL, true, false).withEndpoint(endpointName)
+            .withLabel("Double tap: full brightness")
+            .withDescription(always
+                ? "Two short taps of a momentary wall switch (normal switch_mode) take the light to its max_level, from off and from on; a tap and a hold still dim, a third tap is a plain one. Off: each tap toggles as usual"
+                : "Two short taps of a momentary wall switch (normal switch_mode) take the light to its max_level, from off and from on; a tap and a hold still dim, a third tap is a plain one. Off: each tap toggles as usual (Open Dimmer firmware)")
+            .withCategory("config");
+        return romasku.dimmerOwnAttr({
+            expose, endpointName, cluster: "genOnOffSwitchCfg", attr: {ID: 0xff16}, type: Zcl.DataType.BOOLEAN,
+            minMcu: "2.2.8", always,
+            fromValue: (v) => (v === 0xFF ? null : v === 1 || v === true),
+            toValue: (value) => {
+                if (value === true || value === "ON" || value === "true") return 1;
+                if (value === false || value === "OFF" || value === "false") return 0;
+                throw new Error("double_tap_full: true or false");
+            },
+        });
+    },
+    // A long press from off (Open Dimmer 2.2.8, DP 180 bit 0 / 1 by genOnOffSwitchCfg 0xff15): it
+    // rises from the minimum (true, the default), or the light comes on at its level (false).
+    // always: the ZH-Z06's virtual MCU (any version).
+    dimmerLongPressFromOff: (endpointName, always = false) => {
+        const expose = e.binary("long_press_from_off", ea.ALL, true, false).withEndpoint(endpointName)
+            .withLabel("Long press from off: rise from the minimum")
+            .withDescription(always
+                ? "A long press of a momentary wall switch while the light is off: on (the default), the light comes on at its minimum at the press, waits there 0.7 s and rises while the switch is held, so it can be let go at any level from the lowest; off, it comes on at its level as for a short press and the hold dims from there"
+                : "A long press of the wall switch while the light is off: on (the default), the light comes on at its minimum, waits there 0.7 s and rises while the switch is held, so it can be let go at any level from the lowest; off, it comes on at its level as for a short press and the hold dims from there (Open Dimmer firmware)")
+            .withCategory("config");
+        return romasku.dimmerOwnAttr({
+            expose, endpointName, cluster: "genOnOffSwitchCfg", attr: {ID: 0xff15}, type: Zcl.DataType.BOOLEAN,
+            minMcu: "2.2.8", always,
+            fromValue: (v) => (v === 0xFF ? null : v === 1 || v === true),
+            toValue: (value) => {
+                if (value === true || value === "ON" || value === "true") return 1;
+                if (value === false || value === "OFF" || value === "false") return 0;
+                throw new Error("long_press_from_off: true or false");
+            },
+        });
+    },
+    // The wall switch's bindings (dimmer-only builds: genOnOffSwitchCfg 0xff12..0xff14, kept
+    // by the module): what goes to the lights and groups bound to the channel's wall switch
+    // endpoint (3 / 4 on the ZDMS16-2). An enum each, its values by their index.
+    // always: shown with any MCU (the ZH-Z06's virtual MCU); else as the Open Dimmer settings.
+    dimmerBindSetting: (name, endpointName, attrId, values, label, description, always = false) => {
+        const expose = e.enum(name, ea.ALL, values).withEndpoint(endpointName).withLabel(label)
+            .withDescription(description).withCategory("config");
+        return romasku.dimmerOwnAttr({
+            expose, endpointName, cluster: "genOnOffSwitchCfg", attr: {ID: attrId}, type: Zcl.DataType.ENUM8, always,
+            fromValue: (v) => values[v] ?? v,
+            toValue: (value) => {
+                const v = values.indexOf(value);
+                if (v < 0) throw new Error(`${name}: one of ${values.join(", ")}`);
+                return v;
+            },
+        });
+    },
+    // Following another channel's wall switch (dimmer-only builds, any MCU: the module does it;
+    // genOnOffSwitchCfg 0xff17..0xff19, kept by the module): which channel (0 none, its index
+    // + 1, as dimmerNames), the level at its on and at its off (0: off).
+    // always: shown with any MCU (the ZH-Z06's virtual MCU); else as the Open Dimmer settings
+    // (a ZDMS16-2 with its factory MCU keeps the entities it had; the module still follows).
+    dimmerFollow: (endpointName, dimmerNames, always = false) => {
+        // The other channels by name; the module keeps the leader's index + 1 (dimmerNames).
+        const others = dimmerNames.filter((n) => n !== endpointName);
+        const values = ["none", ...others];
+        const level = (name, min, value) => {
+            const v = Number(value);
+            if (!Number.isInteger(v) || v < min || v > 254) throw new Error(`${name}: an integer ${min}..254`);
+            return v;
+        };
+        // (always, the ZH-Z06: its module button switches the leader too)
+        const follow = e.enum("follow", ea.ALL, values).withEndpoint(endpointName).withLabel("Follows wall switch of")
+            .withDescription(always
+                ? "This channel goes along with another channel inside the module, at once (no round trip through the network): when that channel is switched on at its wall switch or the module button, to follow_on_level; when it goes off there or its countdown ends, to follow_off_level. Not its holds, not commands to it; none = off (default)"
+                : "This channel goes along with another channel inside the module, at once (no round trip through the network): when that channel is switched on at its wall switch, to follow_on_level; when it goes off at its wall switch or its countdown ends, to follow_off_level. Not its holds, not commands to it; none = off (default)")
+            .withCategory("config");
+        const on = e.numeric("follow_on_level", ea.ALL).withEndpoint(endpointName).withLabel("Follow on level")
+            .withValueMin(1).withValueMax(254)
+            .withDescription("Brightness (1..254) this channel goes to when the channel it follows is switched on at its wall switch (default 254; a hold from dark there also starts with this)")
+            .withCategory("config");
+        const off = e.numeric("follow_off_level", ea.ALL).withEndpoint(endpointName).withLabel("Follow off level")
+            .withValueMin(0).withValueMax(254)
+            .withDescription(always
+                ? "Brightness this channel goes to when the channel it follows goes off at its wall switch or the module button (or its countdown ends): 0 = off (default); above 0 it also comes on if it was off (a night light, e.g. set by an automation while another light is on)"
+                : "Brightness this channel goes to when the channel it follows goes off at its wall switch (or its countdown ends): 0 = off (default); above 0 it also comes on if it was off (a night light, e.g. set by an automation while another light is on)")
+            .withCategory("config");
+        const attr = (expose, id, type, fromValue, toValue) => romasku.dimmerOwnAttr({
+            expose, endpointName, cluster: "genOnOffSwitchCfg", attr: {ID: id}, type, fromValue, toValue, always});
+        return [
+            attr(follow, 0xff17, Zcl.DataType.ENUM8, (v) => (v === 0 ? "none" : dimmerNames[v - 1] ?? v), (value) => {
+                if (value === "none") return 0;
+                if (!others.includes(value)) throw new Error(`follow: one of ${values.join(", ")}`);
+                return dimmerNames.indexOf(value) + 1;
+            }),
+            attr(on, 0xff18, Zcl.DataType.UINT8, (v) => v, (value) => level("follow_on_level", 1, value)),
+            attr(off, 0xff19, Zcl.DataType.UINT8, (v) => v, (value) => level("follow_off_level", 0, value)),
+        ];
+    },
+    // ZCL ExecuteIfOff (Level Control Options bit 0, kept by the module): a brightness change
+    // without on/off while off sets the brightness the light comes on at, the light stays off.
+    // always: shown with any MCU (the ZH-Z06's virtual MCU); else as the Open Dimmer settings.
+    dimmerExecuteIfOff: (endpointName, always = false) => {
+        const expose = e.binary("execute_if_off", ea.ALL, true, false).withEndpoint(endpointName)
+            .withDescription("A brightness change without on/off while the light is off sets the brightness it comes on at (it stays off); off: such a change is ignored while off")
+            .withCategory("config");
+        return romasku.dimmerOwnAttr({
+            expose, endpointName, cluster: "genLevelCtrl", attr: {ID: 0x000f, name: "options"},
+            type: Zcl.DataType.BITMAP8, always,
+            fromValue: (v) => (v & 1) === 1,
+            toValue: (value) => {
+                if (value === true || value === "ON" || value === "true") return 1;
+                if (value === false || value === "OFF" || value === "false") return 0;
+                throw new Error("execute_if_off: true or false");
+            },
+        });
+    },
+    // OnLevel of the wall switch (Level Control 0xff11, kept by the module): a wall switch on
+    // goes there, a network On to on_level. 255: as on_level.
+    // always: shown with any MCU (the ZH-Z06's virtual MCU; there the module button too); else as
+    // the Open Dimmer settings.
+    dimmerOnLevelLocal: (endpointName, always = false) => {
+        const expose = e.numeric("on_level_local", ea.ALL).withEndpoint(endpointName).withLabel("On level (wall switch)")
+            .withValueMin(1).withValueMax(255)
+            .withDescription(always
+                ? "Brightness the light comes on at from the wall switch or the module button, set without a round trip through the network (not a hold from dark: it rises from the minimum). 255 (default) = as on_level"
+                : "Brightness the light comes on at from the wall switch, set without a round trip through the network. 255 (default) = as on_level")
+            .withCategory("config");
+        return romasku.dimmerOwnAttr({
+            expose, endpointName, cluster: "genLevelCtrl", attr: {ID: 0xff11}, type: Zcl.DataType.UINT8, always,
+            fromValue: (v) => v,
+            toValue: (value) => {
+                const v = Number(value);
+                if (!Number.isInteger(v) || v < 1 || v > 255) throw new Error("on_level_local: an integer 1..255");
+                return v;
+            },
+        });
+    },
+    // Bound remotes like the wall switch (Level Control 0xff13, kept by the module; builds of the
+    // ZDMS16-2 on the 1 MB map, from the one after the transition, and of the TS110E from 1.2.0):
+    // two settings, one bit each, bit 0 the remote hold, bit 1 the remote double tap. A write
+    // reads the value first and keeps the other bit; without an answer to that read nothing is
+    // written. The module does them with any MCU; on the ZDMS16-2 shown as the Open Dimmer
+    // settings (a stock MCU's entities stay as they were; open_dimmer_settings show shows them
+    // there too), on the TS110E always (hk). An older build refuses the read and the write.
+    dimmerRemoteBit: (expose, endpointName, bit, hk = false) => romasku.dimmerOwnAttr({
+        expose, endpointName, cluster: "genLevelCtrl", attr: {ID: 0xff13}, type: Zcl.DataType.BITMAP8,
+        always: hk,
+        fromValue: (v) => (Number(v) & bit) !== 0,
+        toValue: (value) => {
+            if (value === true || value === "ON" || value === "true") return bit;
+            if (value === false || value === "OFF" || value === "false") return 0;
+            throw new Error(`${expose.name}: true or false`);
+        },
+        merge: async (entity, raw) => {
+            const read = await entity.read("genLevelCtrl", [0xff13]);
+            const now = read?.[0xff13];
+            if (!Number.isInteger(now)) throw new Error(`${expose.name}: no answer to the read of the other remote setting (genLevelCtrl 0xff13), nothing written`);
+            return (now & 0x03 & ~bit) | raw;
+        },
+    }),
+    // The remote hold (bit 0): a Move or Move with On/Off of a remote or switch bound to the
+    // channel goes the way the module picks, as Open Dimmer picks its wall switch hold's, and
+    // down it stops at the minimum with the light on.
+    dimmerRemoteHoldLocal: (endpointName, hk = false) => {
+        const expose = e.binary("remote_hold_like_wall_switch", ea.ALL, true, false).withEndpoint(endpointName)
+            .withLabel("Remote hold like the wall switch")
+            .withDescription("For a switch or remote bound to this light that has one button for both ways (its hold only alternates up and down): its hold works like the wall switch's. The light picks the way: a hold with on/off from off comes on at the minimum and goes up; at or near the minimum up, at or near the maximum down; the other way when the hold starts within 2 s of the last one's end; else towards the far end. Down it stops at the minimum and stays on. Its release stops it, the speed is the remote's. Off (default): the light goes the way the remote sends, and a move down with on/off turns the light off at the bottom. Leave it off for a remote with separate up and down buttons. " + (hk ? "Firmware 1.2.0 and newer" : "Module builds on the 1 MB flash map") + "; an older build refuses it")
+            .withCategory("config");
+        return romasku.dimmerRemoteBit(expose, endpointName, 0x01, hk);
+    },
+    // The remote double tap (bit 1): two Toggles of a remote or switch bound to the channel within
+    // 0.5 s take the light to full, as the wall switch's double tap. A Toggle that would switch
+    // the light off waits that long.
+    dimmerRemoteDoubleTap: (endpointName, hk = false) => {
+        const expose = e.binary("remote_double_tap", ea.ALL, true, false).withEndpoint(endpointName)
+            .withLabel("Remote double tap to full")
+            .withDescription("For a switch or remote bound to this light that sends a toggle per tap (e.g. this firmware's switch in momentary mode with action mode toggle_simple): a double tap takes the light to full, as the wall switch's double tap. A toggle that switches the light off waits 0.5 s for a second one; a second toggle within 0.5 s takes the light to full instead, and it stays on. A toggle that switches the light on acts at once; a second one within 0.5 s takes it to full instead of off. After a double tap the next toggle starts again. With it on, every toggle that switches the light off acts 0.5 s later, also one from Home Assistant or Zigbee2MQTT. On, off and level commands act at once. One of them, any off of the light (also the wall switch's) or " + (hk ? "a" : "an Open Dimmer") + " wall switch gesture in the normal mode within the 0.5 s drops a waiting off. An on or level command leaves the window of a toggle's on open, so a hub that adapts the light as it comes on (e.g. Adaptive Lighting) does not break a double tap from off. Off (default): a toggle acts at once. " + (hk ? "Firmware 1.2.0 and newer" : "Module builds on the 1 MB flash map") + "; an older build refuses it")
+            .withCategory("config");
+        return romasku.dimmerRemoteBit(expose, endpointName, 0x02, hk);
+    },
+    // Start boost (Open Dimmer 2.2.0, DP 168 / 169): coming on from dark at full that long.
+    // Shown in seconds like the other times; the attribute is in ms (the MCU keeps steps of 50).
+    dimmerStartBoost: (endpointName, always = false) => {
+        const expose = e.numeric("start_boost", ea.ALL).withEndpoint(endpointName)
+            .withValueMin(0).withValueMax(0.75).withValueStep(0.05).withUnit("s")
+            .withDescription(always
+                ? "Coming on from dark the output is at start_boost_level (default max_level) this long, then goes to the brightness (in start_boost_fade): for LED drivers that need a kick to start (0 = none; in steps of 0.05 s; also before a hold from dark; a transition keeps its end)"
+                : "Coming on from dark the output is at full this long, then goes to the brightness: for LED drivers that need a kick to start (0 = none; Open Dimmer firmware)")
+            .withCategory("config");
+        return romasku.dimmerOwnAttr({
+            expose, endpointName, cluster: "lightingBallastCfg", attr: {ID: 0xff10}, type: Zcl.DataType.UINT16, always,
+            fromValue: (v) => v / 1000,
+            toValue: (value) => {
+                const v = Number(value);
+                if (value === "" || value === null || Number.isNaN(v) || v < 0 || v > 0.75) throw new Error("start_boost: 0..0.75 s");
+                return Math.round(v * 20) * 50;     // the MCU's steps of 50 ms: the state shown is what it keeps
+            },
+        });
+    },
+    // The start boost's level and its fade down (the ZH-Z06's virtual MCU, DPs 182..185 by
+    // lightingBallastCfg 0xff13 / 0xff14; no Open Dimmer has them yet): the boost goes to that %
+    // of the output from min_level to max_level (whatever the curve), then down to the
+    // brightness in the fade time. The fade's attribute is in ms (the module keeps steps of 50).
+    dimmerStartBoostLevel: (endpointName) => {
+        const expose = e.numeric("start_boost_level", ea.ALL).withEndpoint(endpointName)
+            .withValueMin(1).withValueMax(100).withValueStep(1).withUnit("%")
+            .withDescription("The start boost's output: this % of the way from min_level to max_level, whatever dimming_curve (e.g. 30 % of 40..200: about 88; 100 = max_level, default). Coming on to a brightness above it, the light goes straight there")
+            .withCategory("config");
+        return romasku.dimmerOwnAttr({
+            expose, endpointName, cluster: "lightingBallastCfg", attr: {ID: 0xff13}, type: Zcl.DataType.UINT8,
+            always: true,
+            fromValue: (v) => v,
+            toValue: (value) => {
+                const v = Number(value);
+                if (!Number.isInteger(v) || v < 1 || v > 100) throw new Error("start_boost_level: an integer 1..100");
+                return v;
+            },
+        });
+    },
+    dimmerStartBoostFade: (endpointName) => {
+        const expose = e.numeric("start_boost_fade", ea.ALL).withEndpoint(endpointName)
+            .withValueMin(0).withValueMax(1).withValueStep(0.05).withUnit("s")
+            .withDescription("After the start boost the light fades from start_boost_level down to the brightness in this time, instead of jumping there (0 = at once, default; in steps of 0.05 s; a hold from dark fades to the minimum)")
+            .withCategory("config");
+        return romasku.dimmerOwnAttr({
+            expose, endpointName, cluster: "lightingBallastCfg", attr: {ID: 0xff14}, type: Zcl.DataType.UINT16,
+            always: true,
+            fromValue: (v) => v / 1000,
+            toValue: (value) => {
+                const v = Number(value);
+                if (value === "" || value === null || Number.isNaN(v) || v < 0 || v > 1) throw new Error("start_boost_fade: 0..1 s");
+                return Math.round(v * 20) * 50;     // its steps of 50 ms: the state shown is what it keeps
+            },
+        });
+    },
+    // Lamp compensation (Open Dimmer 2.2.8, DP 172 / 173, lightingBallastCfg 0xff11): levels
+    // of output taken off after the light came down, for lamps that are brighter then; 255 from
+    // the module: the MCU does not have it.
+    // always: the ZH-Z06's virtual MCU (any version; its dimming MCU is taken as linear, which has
+    // not been measured, and its output is never below the factory range's minimum).
+    dimmerLampCompensation: (endpointName, always = false) => {
+        const expose = e.numeric("lamp_compensation", ea.ALL).withEndpoint(endpointName)
+            .withValueMin(0).withValueMax(63).withValueStep(1)
+            .withDescription(always
+                ? "For LED lamps that are brighter dimmed down than switched on at the same level: this many levels less at the minimum after the light came down (less higher up, none from a tenth of the conduction above the minimum's; the dimming MCU's output is taken as linear and never goes below its own range's 1 %). Set it so a dim-down to the minimum looks like the minimum switched on from dark (0 = off)"
+                : "For LED lamps that are brighter dimmed down than switched on at the same level: this many levels less at the minimum after the light came down (less higher up, none once the conduction is a tenth of the half cycle above the minimum's). Set it so a dim-down to the minimum looks like the minimum switched on from dark (0 = off; Open Dimmer 2.2.8)")
+            .withCategory("config");
+        return romasku.dimmerOwnAttr({
+            expose, endpointName, cluster: "lightingBallastCfg", attr: {ID: 0xff11}, type: Zcl.DataType.UINT8,
+            minMcu: "2.2.8", always,
+            fromValue: (v) => (v === 255 ? null : v),
+            toValue: (value) => {
+                const v = Number(value);
+                if (value === "" || value === null || !Number.isInteger(v) || v < 0 || v > 63) throw new Error("lamp_compensation: 0..63");
+                return v;
+            },
+        });
+    },
+    // Custom curve (Open Dimmer 2.2.8, lightingBallastCfg 0xff12: 17 little-endian u16): the
+    // table dimming_curve "custom" takes; shown as 17 numbers. Made by open-dimmer's
+    // tools/custom_curve.py from a measurement of the lamp.
+    dimmerCustomCurve: (endpointName) => {
+        const expose = e.text("custom_curve", ea.ALL).withEndpoint(endpointName)
+            .withDescription("The table of dimming curve 'custom': 17 outputs 0..10000 (0 first, 10000 last, never falling) at 0, 1/16 .. 1 of the min..max range, comma-separated; empty: none. Made for a lamp by open-dimmer's tools/custom_curve.py (Open Dimmer 2.2.8)")
+            .withCategory("config");
+        return romasku.dimmerOwnAttr({
+            expose, endpointName, cluster: "lightingBallastCfg", attr: {ID: 0xff12}, type: Zcl.DataType.OCTET_STR,
+            minMcu: "2.2.8",
+            fromValue: (raw) => {
+                const b = Buffer.from(raw ?? []);
+                if (b.length !== 34) return "";
+                return Array.from({length: 17}, (_, i) => b.readUInt16LE(2 * i)).join(",");
+            },
+            toValue: (value) => {
+                const text = String(value ?? "").trim();
+                if (text === "") return Buffer.alloc(0);
+                const p = text.split(/[\s,;]+/).filter((x) => x !== "").map(Number);
+                if (p.length !== 17 || p.some((x) => !Number.isInteger(x) || x < 0 || x > 10000) ||
+                    p[0] !== 0 || p[16] !== 10000 || p.some((x, i) => i && x < p[i - 1])) {
+                    throw new Error("custom_curve: 17 whole numbers 0..10000, 0 first, 10000 last, never falling (or empty)");
+                }
+                const b = Buffer.alloc(34);
+                p.forEach((x, i) => b.writeUInt16LE(x, 2 * i));
+                return b;
+            },
+        });
+    },
+    // Custom curve of the ZH-Z06 dimmers (TS110E, the virtual MCU of the module): the same table
+    // as Open Dimmer's custom_curve, in Basic attribute attrId (0xff3a L1, 0xff3b L2) on
+    // endpoint 1; shown per channel.
+    hkCustomCurve: (endpointName, attrId) => {
+        const property = `custom_curve_${endpointName}`;
+        const expose = e.text("custom_curve", ea.ALL).withEndpoint(endpointName)
+            .withDescription("The table of dimming curve 'custom': 17 outputs 0..10000 (0 first, 10000 last, never falling) at 0, 1/16 .. 1 of the min..max range, comma-separated; empty: none (led_soft). As Open Dimmer's (its tools/custom_curve.py makes one for a lamp)")
+            .withCategory("config");
+        const fromValue = (raw) => {
+            const b = Buffer.from(raw ?? []);
+            if (b.length !== 34) return "";
+            return Array.from({length: 17}, (_, i) => b.readUInt16LE(2 * i)).join(",");
+        };
+        return {
+            isModernExtend: true,
+            exposes: [expose],
+            fromZigbee: [{
+                cluster: "genBasic",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    if (msg.endpoint?.ID !== 1) return;
+                    const raw = msg.data?.[attrId];
+                    return raw === undefined ? undefined : {[property]: fromValue(raw)};
+                },
+            }],
+            toZigbee: [{
+                key: ["custom_curve"],
+                endpoints: [endpointName],
+                convertSet: async (entity, key, value, meta) => {
+                    const text = String(value ?? "").trim();
+                    let raw = Buffer.alloc(0);
+                    if (text !== "") {
+                        const p = text.split(/[\s,;]+/).filter((x) => x !== "").map(Number);
+                        if (p.length !== 17 || p.some((x) => !Number.isInteger(x) || x < 0 || x > 10000) ||
+                            p[0] !== 0 || p[16] !== 10000 || p.some((x, i) => i && x < p[i - 1])) {
+                            throw new Error("custom_curve: 17 whole numbers 0..10000, 0 first, 10000 last, never falling (or empty)");
+                        }
+                        raw = Buffer.alloc(34);
+                        p.forEach((x, i) => raw.writeUInt16LE(x, 2 * i));
+                    }
+                    await meta.device.getEndpoint(1).write("genBasic", {[attrId]: {value: raw, type: Zcl.DataType.OCTET_STR}});
+                    return {state: {[key]: fromValue(raw)}};
+                },
+                convertGet: async (entity, key, meta) => {
+                    await meta.device.getEndpoint(1).read("genBasic", [attrId]);
+                },
+            }],
+        };
+    },
+    // Identify (Open Dimmer 2.2.0, DP 166 / 167): every channel blinks for a few seconds (the
+    // one with a lamp shows which module this is).
+    // always: the ZH-Z06's virtual MCU (any version).
+    dimmerIdentify: (dimmerNames, always = false) => {
+        const expose = e.enum("identify", ea.SET, ["identify"])
+            .withDescription(always ? "Blink the lamps of this module for 3 seconds"
+                                    : "Blink the lamps of this module for 3 seconds (Open Dimmer firmware)")
+            .withCategory("config");
+        const shown = (device, options) => always || ownMcuShown(device, options, OPEN_DIMMER_2_2);
+        return {
+            isModernExtend: true,
+            exposes: [(device, options) => (shown(device, options) ? [expose] : [])],
+            toZigbee: [{
+                key: ["identify"],
+                convertSet: async (entity, key, value, meta) => {
+                    if (!shown(meta.device, meta.options)) throw new Error("identify: an Open Dimmer 2.2 setting (see open_dimmer_settings)");
+                    const map = typeof meta.mapped?.endpoint === "function" ? meta.mapped.endpoint(meta.device) : {};
+                    const ids = dimmerNames.map((name) => map[name]).filter((id) => id !== undefined);
+                    for (const id of ids.length ? ids : [entity.ID]) {
+                        await meta.device.getEndpoint(id).command("genIdentify", "identify", {identifytime: 3});
+                    }
+                },
+            }],
+        };
+    },
+    // Health report of Open Dimmer (Basic 0xff48 on endpoint 1, octet string format 1; the
+    // module sends it about every 10 min to the coordinator once configure has bound genBasic).
+    mcuHealth: () => {
+        const causes = [[7, "low_power"], [6, "window_watchdog"], [5, "watchdog"], [4, "software"],
+                        [3, "power"], [2, "pin"], [1, "option_bytes"]];
+        const exposes = [
+            e.numeric("mcu_uptime", ea.STATE_GET).withUnit("min").withLabel("MCU uptime")
+                .withDescription("Time since the dimming MCU's last start (Open Dimmer firmware)"),
+            e.text("mcu_reset_cause", ea.STATE_GET).withLabel("MCU reset cause")
+                .withDescription("Why the dimming MCU last started: power (power-up or brown-out), software (an update or a fault), watchdog, pin... (Open Dimmer firmware)"),
+            e.numeric("mcu_zero_cross_losses", ea.STATE_GET).withLabel("MCU zero-cross losses")
+                .withDescription("Times the dimming MCU lost its lock on the mains zero cross since its start (Open Dimmer firmware)"),
+            e.numeric("mcu_uart_rx_losses", ea.STATE_GET).withLabel("MCU UART receive losses")
+                .withDescription("Bytes from the Zigbee module the dimming MCU lost since its start (Open Dimmer firmware)"),
+            e.numeric("mcu_temperature", ea.STATE_GET).withUnit("°C").withLabel("MCU temperature")
+                .withDescription("Die temperature of the dimming MCU (Open Dimmer firmware)"),
+            e.binary("mcu_settings_ring_moved", ea.STATE_GET, true, false).withLabel("MCU settings relocated")
+                .withDescription("The dimming MCU keeps its settings in the flash area of 2.1.14 and later, so firmware over 12 KB can be installed (Open Dimmer firmware)"),
+        ].map((x) => x.withCategory("diagnostic"));
+        return {
+            isModernExtend: true,
+            exposes: [(device, options) => (ownMcuShown(device, options, OPEN_DIMMER_2_2) ? exposes : [])],
+            fromZigbee: [{
+                cluster: "genBasic",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg, publish, options) => {
+                    const raw = msg.data?.[0xff48];
+                    if (msg.endpoint?.ID !== 1 || raw === undefined || !ownMcuShown(msg.device, options, OPEN_DIMMER_2_2)) return;
+                    const b = Buffer.from(raw);
+                    if (b.length < 17 || b[0] !== 1) return;          // empty before the first report
+                    const flags = b[14];
+                    const reset = b[13];
+                    const t = b.readInt16LE(15);
+                    // Bytes 17..20 (the temperature sensor's factory calibration) are not shown.
+                    return {
+                        mcu_uptime: b.readUInt32LE(1),
+                        mcu_zero_cross_losses: b.readUInt32LE(5),
+                        mcu_uart_rx_losses: b.readUInt32LE(9),
+                        mcu_reset_cause: causes.filter(([bit]) => reset & (1 << bit)).map(([, n]) => n).join(",") || "none",
+                        mcu_settings_ring_moved: (flags & 0x02) !== 0,
+                        mcu_temperature: t === -32768 ? null : t,
+                    };
+                },
+            }],
+            toZigbee: [{
+                key: exposes.map((x) => x.name),
+                convertGet: async (entity, key, meta) => {
+                    await meta.device.getEndpoint(1).read("genBasic", [0xff48]);
+                },
+            }],
+        };
+    },
+    // Build of Open Dimmer (Basic 0xff5f on endpoint 1, uint16, device level): what its identity
+    // answer told the module, reported after the version at every such answer. One version has
+    // several builds (a test build and the release of 2.2.8 both say 2.2.8), and the module
+    // updates the MCU by the build. Shown as the health report is, for any Open Dimmer; a value
+    // is published whenever the module says one (0: none, a 2.1.x app or not known yet; an
+    // older module build has no such attribute), whatever order the two reports arrive in.
+    mcuBuild: () => {
+        const expose = e.numeric("mcu_build", ea.STATE_GET)
+            .withLabel("MCU build")
+            .withDescription("Build number of the Open Dimmer firmware on the dimming MCU. One version can have several builds (a test build and the release both say 2.2.8); the module updates the MCU when the firmware it carries is a newer build")
+            .withCategory("diagnostic");
+        return {
+            isModernExtend: true,
+            exposes: [(device, options) => (ownMcuShown(device, options, 2) ? [expose] : [])],
+            fromZigbee: [{
+                cluster: "genBasic",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    const raw = msg.data?.[0xff5f];
+                    if (msg.endpoint?.ID !== 1 || typeof raw !== "number" || raw <= 0) return;
+                    return {mcu_build: raw};
+                },
+            }],
+            toZigbee: [{
+                key: ["mcu_build"],
+                convertGet: async (entity, key, meta) => {
+                    await meta.device.getEndpoint(1).read("genBasic", [0xff5f]);
+                },
+            }],
+        };
+    },
+    // SWD master of the dimming MCU (src/zigbee/mcu_flasher.c): only on a module whose config
+    // names its two wires (SW<clk><dio> token), and only shown with the device option
+    // mcu_flasher: show (default hide: no expose, no state). One write of mcu_flasher starts a
+    // job (the read-only surveys; update_bootloader also needs mcu_flasher_confirm = its name,
+    // Basic 0xff52); mcu_flasher_status shows its result (Basic 0xff50 on endpoint 1, format 2:
+    // 47 bytes, mcu_flasher_status_t; reported at every change and about once a second while
+    // it runs).
+    mcuFlasher: () => {
+        const jobs = {survey_dp: 1, survey_full: 2, update_bootloader: 3, update_bootloader_force: 4, install: 5, abort: 0xff};
+        // job 6 (dump) is in debug builds of the module only: not offered here, its status is decoded
+        const jobNames = {...jobs, dump: 6};
+        const states = ["idle", "running", "done", "failed", "aborted", "armed"];
+        const errors = ["", "SWCLK held low (power-cycle the module, then try again)", "no answer (wires? power?)",
+                        "not the expected PY32F002A", "SWD transfer failed", "busy", "unknown job",
+                        "not confirmed: write the job's name to mcu_flasher_confirm first (valid 60 s)",
+                        "read-protected, unexpected option bytes or the bootloader write-protected",
+                        "the MCU did not stop", "flash error (unlock, write protection or timeout)",
+                        "the bootloader's checksum was wrong after writing it twice: the MCU stays stopped, its outputs off",
+                        "Open Dimmer is there already (install takes a factory MCU: any without Open Dimmer's bootloader or app)",
+                        "the option bytes did not read back as written (not loaded; try again)",
+                        "no attach in the armed power-ups",
+                        "after the option reload not unprotected and erased",
+                        "kept: the MCU may be without firmware, so its install stays armed (it goes on at the next power-up; abort drops it once the MCU answers)"];
+        const exposes = [
+            e.enum("mcu_flasher", ea.SET, Object.keys(jobs)).withLabel("MCU flasher")
+                .withDescription("Start a job of the module's SWD link to the dimming MCU: survey_dp reads the debug port's id, survey_full the MCU's identity, option bytes and firmware checksums (both only read); update_bootloader writes the module's bootloader into the MCU if it differs (_force: always); install takes a factory MCU (read-protected or not, any firmware) to Open Dimmer (ERASES its firmware and settings; then power-cycle the module when the status says so). Writing jobs need mcu_flasher_confirm first. Needs the SW token in device_config")
+                .withCategory("config"),
+            e.text("mcu_flasher_confirm", ea.SET).withLabel("MCU flasher confirm")
+                .withDescription("A writing job runs only if its name was written here within the last 60 s (update_bootloader, update_bootloader_force or install); used once")
+                .withCategory("config"),
+            e.text("mcu_flasher_status", ea.STATE_GET).withLabel("MCU flasher status")
+                .withDescription("State and result of the last MCU flasher job")
+                .withCategory("diagnostic"),
+        ];
+        const shown = (options) => options?.mcu_flasher === "show";
+        const hex = (v) => "0x" + (v >>> 0).toString(16).toUpperCase().padStart(8, "0");
+        const describe = (b) => {
+            const state = states[b[1]] ?? `state ${b[1]}`;
+            const job = Object.keys(jobNames).find((k) => jobNames[k] === b[2]) ?? `job ${b[2]}`;
+            const parts = [`${state} ${job}`];
+            if (b[1] === 1) parts.push(b[3] === 11 ? `writing page ${b[46] || 32}/32` : b[2] === 6 && b[3] === 21 ? "serving reads (abort ends the dump and restarts the MCU)" : `step ${b[3]}`);
+            // page 255: an install past its option bytes, taken up at every power-up until done
+            if (b[1] === 5) parts.push(`power-cycle the module now (${b[46] === 255 ? "the install goes on at every power-up" : `${b[46]} power-ups left`})` + (b[4] && b[4] !== 16 ? `; last attach stopped at step ${b[3]}` : ""));
+            if (b[4]) parts.push(`error: ${errors[b[4]] ?? b[4]}` + (b[5] ? ` (SWD ${b[5]})` : ""));
+            const w = (i) => b.readUInt32LE(i);
+            if (w(8)) parts.push(`DPIDR ${hex(w(8))}`);
+            if (w(16)) parts.push(`CPUID ${hex(w(16))}, IDCODE ${hex(w(20))}, AP ${hex(w(12))}`);
+            if (w(24)) parts.push(`OPTR ${hex(w(24))} (RDP ${b[24] === 0xaa ? 0 : b[24] === 0xcc ? 2 : 1}), WRPR ${hex(b.readUInt16LE(28))}, option bytes CRC ${hex(w(32))}`);
+            if (w(36)) parts.push(`ROM CRC ${hex(w(36))}`);
+            if (w(40)) parts.push(`${b[2] === 6 ? "flash (32 KB) CRC" : "sector 0 CRC"} ${hex(w(40))}`);
+            if (b[6]) parts.push(`bootloader v${b[6]}`);
+            if (b[7]) parts.push(`app ${b[7] >> 6}.${(b[7] >> 4) & 3}.${b[7] & 15} build ${b.readUInt16LE(30)}`);
+            else if ((b[2] === 5 || b[2] === 6) && b.readUInt16LE(30)) parts.push(`attached ${b.readUInt16LE(30)} ms after the module's start`);
+            if (b[1] >= 2) parts.push(`${(b.readUInt16LE(44) / 1000).toFixed(1)} s`);
+            return parts.join("; ");
+        };
+        return {
+            isModernExtend: true,
+            options: [
+                e.enum("mcu_flasher", ea.SET, ["hide", "show"]).withLabel("MCU flasher")
+                    .withDescription("The module's SWD link to the dimming MCU (two extra wires and the SW token in device_config): show its controls. hide (default): nothing shown"),
+            ],
+            exposes: [(device, options) => (shown(options) ? exposes : [])],
+            fromZigbee: [{
+                cluster: "genBasic",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg, publish, options) => {
+                    const raw = msg.data?.[0xff50];
+                    if (msg.endpoint?.ID !== 1 || raw === undefined || !shown(options)) return;
+                    const b = Buffer.from(raw);
+                    if (b.length < 47 || b[0] !== 2) return;
+                    return {mcu_flasher_status: describe(b)};
+                },
+            }],
+            toZigbee: [{
+                key: ["mcu_flasher", "mcu_flasher_status", "mcu_flasher_confirm"],
+                convertSet: async (entity, key, value, meta) => {
+                    if (!shown(meta.options)) throw new Error(`${key}: set the device option mcu_flasher to show first`);
+                    if (key === "mcu_flasher_confirm") {
+                        const text = String(value);
+                        if (text.length > 23) throw new Error("mcu_flasher_confirm: at most 23 characters");
+                        await meta.device.getEndpoint(1).write("genBasic", {0xff52: {value: text, type: 0x42}});
+                        return;
+                    }
+                    if (jobs[value] === undefined) throw new Error(`mcu_flasher: unknown job ${value}`);
+                    await meta.device.getEndpoint(1).write("genBasic", {0xff51: {value: jobs[value], type: 0x20}});
+                },
+                convertGet: async (entity, key, meta) => {
+                    await meta.device.getEndpoint(1).read("genBasic", [0xff50]);
+                },
+            }],
+        };
+    },
+    // Transitions of the dimmer channels. zigbee-herdsman-converters sends a level change
+    // without a transition (neither the message's nor the device option transition) with time
+    // 0, which Open Dimmer takes for "at once": those go out with 0xFFFF ("none": the module's
+    // fade settings) instead, unless the MCU is known to be another one (while its version is
+    // not known yet too: a stock MCU's module does not use the time, 0xFFFF and 0 give it the
+    // same frames); a given time, 0 included, as zhc computes it. A stock MCU's module: zhc's
+    // frames as they are. A plain on (no brightness, no transition in the message) goes out
+    // as genOnOff on for every MCU, the option set or not (zhc would send a level move to its
+    // remembered level when the option is set or after an off with a time: on then a level
+    // to a stock MCU, zhc's level to Open Dimmer): the module's own on (fade_on_time, the
+    // level it kept); zhc's "turned off with a transition" mark is cleared for it.
+    // light()'s own level converters, wrapped, ahead of the channels' light() so they are
+    // the ones taken (Zigbee2MQTT takes the first that matches); Move: unchanged (a rate).
+    // The definition's transition option says what it means here (the converters' own one
+    // is left out: the first option of a name is kept).
+    // always: the module itself fades (the ZH-Z06's virtual MCU, "1.0.0"): 0xFFFF goes out
+    // whatever the version, up to its 600 s.
+    dimmerTransition: (dimmerNames, always = false) => {
+        const inner = light({endpointNames: dimmerNames, effect: false, powerOnBehavior: false});
+        const keys = ["state", "brightness", "brightness_percent", "brightness_step", "brightness_step_onoff"];
+        const levelCommands = ["moveToLevel", "moveToLevelWithOnOff", "step", "stepWithOnOff"];
+        const unset = (meta) => meta.message?.transition == null &&
+            (meta.options?.transition == null || meta.options.transition === "");
+        // On without a brightness or a transition in the message (a toggle of a light not on too).
+        const plainOn = (meta) => {
+            const m = meta.message ?? {};
+            const state = typeof m.state === "string" ? m.state.toLowerCase() : undefined;
+            return m.brightness == null && m.brightness_percent == null && m.transition == null &&
+                (state === "on" || (state === "toggle" && meta.state?.state !== "ON"));
+        };
+        const noTime = (entity) => new Proxy(entity, {
+            get: (target, prop) => {
+                if (prop === "command") {
+                    return (cluster, command, payload, ...rest) => target.command(cluster, command,
+                        cluster === "genLevelCtrl" && levelCommands.includes(command) && payload?.transtime === 0
+                            ? {...payload, transtime: 0xffff} : payload, ...rest);
+                }
+                const v = Reflect.get(target, prop, target);
+                return typeof v === "function" && prop !== "constructor" ? v.bind(target) : v;
+            },
+        });
+        const option = e.numeric("transition", ea.SET).withValueMin(0).withValueStep(0.1);
+        if (always) option.withValueMax(600);
+        return {
+            isModernExtend: true,
+            options: [
+                option.withDescription(always
+                    ? "Transition time in seconds (e.g. 1.2, up to 600) of brightness changes and off from Zigbee2MQTT / Home Assistant; a transition in the message wins. A plain on (no brightness) uses the module's fade_on_time. Empty: the module's fade settings (fade_on_time from dark, fade_off_time to off, brightness_fade_time while lit; unset, the module's own rate, 2 s for the whole range). 0: at once. The wall switch and the module button always take the module's fade. A Zigbee2MQTT group sends 0 when no transition is given: at once."
+                    : "Transition time in seconds (e.g. 1.2) of brightness changes and off from Zigbee2MQTT / Home Assistant; a transition in the message wins. A plain on (no brightness) uses the module's fade_on_time. Empty: the module's fade settings (fade_on_time from dark, fade_off_time to off, brightness_fade_time while lit; unset, the module's default: the whole range in 2 s). 0: at once. The wall switch always takes the module's fade. Open Dimmer 2.1.14 and later; with the factory MCU the time is not used (the MCU fades by itself)."),
+            ],
+            toZigbee: inner.toZigbee.filter((c) => c.key?.some((k) => keys.includes(k))).map((c) => ({
+                ...c,
+                convertSet: async (entity, key, value, meta) => {
+                    if (c.key.includes("state") && plainOn(meta)) {
+                        globalStore.clearValue(entity, "turnedOffWithTransition");
+                        meta = {...meta, options: {...meta.options, transition: undefined}};
+                    }
+                    return (always || !knownNotOwnMcu(meta.device)) && unset(meta)
+                        ? c.convertSet(noTime(entity), key, value, meta) : c.convertSet(entity, key, value, meta);
+                },
+            })),
+        };
+    },
+    dimmerPowerOnBehavior: (name, endpointName) =>
+        enumLookup({
+            name,
+            ...(endpointName ? {endpointName} : {}),
+            lookup: { off: 0, on: 1, previous: 255 },
+            cluster: "genOnOff",
+            attribute: "startUpOnOff",
+            description: "Behavior when power is restored (previous = memory)",
             entityCategory: "config",
         }),
 };
@@ -429,6 +1916,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.networkIndicator("network_led", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
@@ -551,6 +2039,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.networkIndicator("network_led", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
@@ -673,6 +2162,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.networkIndicator("network_led", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
@@ -795,6 +2285,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.networkIndicator("network_led", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
@@ -917,6 +2408,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -964,6 +2456,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -1036,6 +2529,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -1108,6 +2602,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -1165,6 +2660,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -1223,6 +2719,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -1270,6 +2767,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -1342,6 +2840,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -1439,6 +2938,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.networkIndicator("network_led", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
@@ -1563,6 +3063,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -1612,6 +3113,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -1686,6 +3188,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -1775,6 +3278,5582 @@ const definitions = [
     },
     {
         zigbeeModel: [
+            "TS0601-ZDMS16-1",
+        ],
+        model: "ZDMS16-1",
+        vendor: "Tuya-custom",
+        description: "Custom switch (https://github.com/romasku/tuya-zigbee-switch)",
+        extend: [
+            deviceEndpoints({ endpoints: {"dimmer": 1, } }),
+            romasku.ownMcuOption(),
+            romasku.mcuVersionMeta(),
+            romasku.dimmerTransition(["dimmer"]),
+            light({ endpointNames: ["dimmer"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "dimmer"),
+            romasku.dimmerMaxLevel("max_level", "dimmer"),
+            romasku.dimmerOnLevel("on_level", "dimmer"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "dimmer",
+                attrId: 0xff30,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).",
+                minMcu: 2,
+            }),
+            romasku.dimmerPowerOnChannel("dimmer"),
+            romasku.dimmerSwitchType("switch_type", "dimmer"),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "dimmer",
+                attrId: 0xff32,
+                description: "Fade from dark to full when switched on (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "dimmer",
+                attrId: 0xff33,
+                description: "Fade from full to dark when switched off (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "dimmer",
+                attrId: 0xff34,
+                description: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "dimmer",
+                attrId: 0xff35,
+                description: "Wall switch hold over the whole range (Open Dimmer firmware)",
+                valueMin: 100,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "dimmer",
+                attrId: 0xff36,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.dimmerCountdown("dimmer"),
+            romasku.dimmerSwitchMode("dimmer"),
+            romasku.dimmerFastPress("dimmer"),
+            romasku.dimmerLongPressFromOff("dimmer"),
+            romasku.dimmerDoubleTapFull("dimmer"),
+            romasku.dimmerStartupLevel("dimmer"),
+            romasku.dimmerStartBoost("dimmer"),
+            romasku.dimmerLampCompensation("dimmer"),
+            romasku.dimmerCustomCurve("dimmer"),
+            romasku.dimmerExecuteIfOff("dimmer"),
+            romasku.dimmerOnLevelLocal("dimmer"),
+            romasku.dimmerBrightnessFadeTime("dimmer"),
+            romasku.dimmerRemoteHoldLocal("dimmer"),
+            romasku.dimmerRemoteDoubleTap("dimmer"),
+            romasku.dimmerBindSetting("bind_mode", "dimmer", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 2): auto = they follow the wall switch in the normal switch_mode (on, off, a hold) and its gestures drive them in detached; off = nothing; mirror = they only follow the wall switch; remote = only its gestures drive them (in the normal switch_mode the channel acts too). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("double_press_action", "dimmer", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What a double press sends to the bound lights when the gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("triple_press_action", "dimmer", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What a triple press sends to the bound lights when the gestures drive them (as double_press_action; default none). Open Dimmer firmware"),
+            romasku.dimmerGestures(["dimmer"]),
+            romasku.dimmerPowerOnPerChannel(["dimmer"]),
+            romasku.dimmerIdentify(["dimmer"]),
+            // Device: technical settings last, on the device itself (no endpoint: they are the
+            // module's, not a channel's; the attributes are endpoint 1's Basic cluster).
+            romasku.mcuVersion("mcu_version"),
+            romasku.mcuFirmware(),
+            romasku.mcuBuild(),
+            romasku.mcuHealth(),
+            romasku.mcuFlasher(),
+            romasku.factoryIdentity(),
+            romasku.nwkCommandSecurity(true),
+            romasku.multiPressResetCount("multi_press_reset_count"),
+            romasku.deviceConfig("device_config"),
+            romasku.deviceConfigExt("device_config_ext"),
+        ],
+        meta: { multiEndpoint: true },
+        onEvent: romasku.dimmerOnLevelRefresh([1]),
+        configure: async (device, coordinatorEndpoint, logger) => {
+            // Right after the conversion from the stock firmware Zigbee2MQTT may still hold the
+            // stock firmware's endpoints (1 and 242): its interview after the OTA can run before
+            // the converted module is back, and answers from its database. Endpoint 2
+            // is then missing, and Zigbee2MQTT would keep the stock endpoints and clusters (the
+            // binds below would fail or miss the wall switch endpoints): interview it again first.
+            if (!device.getEndpoint(2)) {
+                await device.interview(true);
+            }
+            // Right after a module restart the module answers with defaults (0) until the MCU
+            // has sent its values; reading then would leave 0 on the page. Wait for a real MCU
+            // version (a few seconds, longer while the module updates the MCU), then read.
+            // A module that does not answer at all is offline: stop after two failed reads
+            // in a row, 2 s apart (a single failure, e.g. while routes re-form after a
+            // restart, only costs one more try).
+            const mcuEndpoint = device.getEndpoint(1);
+            let mcuVersion;
+            for (let attempt = 0, failures = 0; attempt < 15; attempt++) {
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff12]); // mcu_version
+                    mcuVersion = result?.[0xff12];
+                    failures = 0;
+                } catch (error) {
+                    mcuVersion = undefined; // not answered
+                    if (++failures >= 2) break;
+                }
+                if (realMcuVersion(mcuVersion)) {
+                    await new Promise((resolve) => setTimeout(resolve, 1500)); // the rest of its DP dump
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+            // Settings only Open Dimmer has ("x.y.z own"): a stock MCU's module answers 0 for them.
+            if (typeof mcuVersion === "string" && mcuVersion.endsWith(" own")) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff30]); // dimming_curve
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff32]); // fade_on_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff33]); // fade_off_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff34]); // fade_off_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff35]); // hold_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff36]); // hold_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            // Open Dimmer (any version): the module sends the MCU version (Basic 0xff12, e.g.
+            // after an update of the MCU alone) and, from 2.2.0, the health report to the
+            // Basic cluster's bindings (no reporting entry): bound to the coordinator. A stock
+            // MCU: nothing of it. From 2.2.0 its settings per channel are read once too.
+            const openDimmer = ownVersionNumbers(mcuVersion) !== undefined;
+            const openDimmer22 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), OPEN_DIMMER_2_2);
+            const openDimmer2114 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), "2.1.14");
+            if (openDimmer) {
+                try {
+                    await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    if (openDimmer22) await mcuEndpoint.read("genBasic", [0xff48]); // health report
+                } catch (error) {
+                    // not answered now; bound at the next configure, the report comes within 10 min
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5f]); // mcu_build
+                } catch (error) {
+                    // an older build without it, or not answered now; reported at the MCU's next start
+                }
+            } else if (mcuVersion !== undefined) {
+                // A module with the SWD master (the SW token, mcu_flasher.c) reports its status
+                // to the Basic cluster's bindings too: bound with the stock MCU as well, so that
+                // an install at a later power-up and the Open Dimmer version it brings reach
+                // Zigbee2MQTT without another configure. The status is read once: mcu_firmware
+                // tells an install that waits for a power cycle. (Not for a module that did not
+                // answer at all: offline.)
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff50]); // mcu_flasher_status
+                    if (result?.[0xff50] !== undefined) {
+                        await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    }
+                } catch (error) {
+                    // no SWD master (no SW token, an older build) or not answered now
+                }
+            }
+            if (mcuVersion !== undefined) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff59]); // factory_identity
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5d]); // nwk_command_security
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+            }
+
+
+
+            const dimmer1Dp = 1;
+            const dimmer1 = device.getEndpoint(dimmer1Dp);
+            await reporting.bind(dimmer1, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer1, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer1.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]]]) {
+                try {
+                    await dimmer1.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer1, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer1.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+            if (openDimmer2114) {
+                try {
+                    await dimmer1.read("genLevelCtrl", [0xff12]); // brightness_fade_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            if (openDimmer22) {
+                for (const [cluster, attrs] of [["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11, 0xff15, 0xff16]],
+                                                ["genLevelCtrl", ["startUpCurrentLevel", "options", 0xff11]],
+                                                ["lightingBallastCfg", [0xff10, 0xff11, 0xff12]],
+                                                ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                                // (a read of its own: a build before it refuses it, not the ones above;
+                                                // both remote settings)
+                                                ["genLevelCtrl", [0xff13]]]) {
+                    try {
+                        await dimmer1.read(cluster, attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+            }
+        },
+        ota: true,
+    },
+    {
+        zigbeeModel: [
+            "TS0601-ZDMS16-1",
+        ],
+        model: "ZDMS16-1",
+        vendor: "Tuya-custom",
+        description: "Custom switch (https://github.com/romasku/tuya-zigbee-switch)",
+        extend: [
+            deviceEndpoints({ endpoints: {"dimmer": 1, } }),
+            romasku.ownMcuOption(),
+            romasku.mcuVersionMeta(),
+            romasku.dimmerTransition(["dimmer"]),
+            light({ endpointNames: ["dimmer"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "dimmer"),
+            romasku.dimmerMaxLevel("max_level", "dimmer"),
+            romasku.dimmerOnLevel("on_level", "dimmer"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "dimmer",
+                attrId: 0xff30,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).",
+                minMcu: 2,
+            }),
+            romasku.dimmerPowerOnChannel("dimmer"),
+            romasku.dimmerSwitchType("switch_type", "dimmer"),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "dimmer",
+                attrId: 0xff32,
+                description: "Fade from dark to full when switched on (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "dimmer",
+                attrId: 0xff33,
+                description: "Fade from full to dark when switched off (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "dimmer",
+                attrId: 0xff34,
+                description: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "dimmer",
+                attrId: 0xff35,
+                description: "Wall switch hold over the whole range (Open Dimmer firmware)",
+                valueMin: 100,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "dimmer",
+                attrId: 0xff36,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.dimmerCountdown("dimmer"),
+            romasku.dimmerSwitchMode("dimmer"),
+            romasku.dimmerFastPress("dimmer"),
+            romasku.dimmerLongPressFromOff("dimmer"),
+            romasku.dimmerDoubleTapFull("dimmer"),
+            romasku.dimmerStartupLevel("dimmer"),
+            romasku.dimmerStartBoost("dimmer"),
+            romasku.dimmerLampCompensation("dimmer"),
+            romasku.dimmerCustomCurve("dimmer"),
+            romasku.dimmerExecuteIfOff("dimmer"),
+            romasku.dimmerOnLevelLocal("dimmer"),
+            romasku.dimmerBrightnessFadeTime("dimmer"),
+            romasku.dimmerRemoteHoldLocal("dimmer"),
+            romasku.dimmerRemoteDoubleTap("dimmer"),
+            romasku.dimmerBindSetting("bind_mode", "dimmer", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 2): auto = they follow the wall switch in the normal switch_mode (on, off, a hold) and its gestures drive them in detached; off = nothing; mirror = they only follow the wall switch; remote = only its gestures drive them (in the normal switch_mode the channel acts too). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("double_press_action", "dimmer", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What a double press sends to the bound lights when the gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("triple_press_action", "dimmer", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What a triple press sends to the bound lights when the gestures drive them (as double_press_action; default none). Open Dimmer firmware"),
+            romasku.dimmerGestures(["dimmer"]),
+            romasku.dimmerPowerOnPerChannel(["dimmer"]),
+            romasku.dimmerIdentify(["dimmer"]),
+            // Device: technical settings last, on the device itself (no endpoint: they are the
+            // module's, not a channel's; the attributes are endpoint 1's Basic cluster).
+            romasku.mcuVersion("mcu_version"),
+            romasku.mcuFirmware(),
+            romasku.mcuBuild(),
+            romasku.mcuHealth(),
+            romasku.mcuFlasher(),
+            romasku.factoryIdentity(),
+            romasku.nwkCommandSecurity(true),
+            romasku.multiPressResetCount("multi_press_reset_count"),
+            romasku.deviceConfig("device_config"),
+            romasku.deviceConfigExt("device_config_ext"),
+        ],
+        meta: { multiEndpoint: true },
+        onEvent: romasku.dimmerOnLevelRefresh([1]),
+        configure: async (device, coordinatorEndpoint, logger) => {
+            // Right after the conversion from the stock firmware Zigbee2MQTT may still hold the
+            // stock firmware's endpoints (1 and 242): its interview after the OTA can run before
+            // the converted module is back, and answers from its database. Endpoint 2
+            // is then missing, and Zigbee2MQTT would keep the stock endpoints and clusters (the
+            // binds below would fail or miss the wall switch endpoints): interview it again first.
+            if (!device.getEndpoint(2)) {
+                await device.interview(true);
+            }
+            // Right after a module restart the module answers with defaults (0) until the MCU
+            // has sent its values; reading then would leave 0 on the page. Wait for a real MCU
+            // version (a few seconds, longer while the module updates the MCU), then read.
+            // A module that does not answer at all is offline: stop after two failed reads
+            // in a row, 2 s apart (a single failure, e.g. while routes re-form after a
+            // restart, only costs one more try).
+            const mcuEndpoint = device.getEndpoint(1);
+            let mcuVersion;
+            for (let attempt = 0, failures = 0; attempt < 15; attempt++) {
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff12]); // mcu_version
+                    mcuVersion = result?.[0xff12];
+                    failures = 0;
+                } catch (error) {
+                    mcuVersion = undefined; // not answered
+                    if (++failures >= 2) break;
+                }
+                if (realMcuVersion(mcuVersion)) {
+                    await new Promise((resolve) => setTimeout(resolve, 1500)); // the rest of its DP dump
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+            // Settings only Open Dimmer has ("x.y.z own"): a stock MCU's module answers 0 for them.
+            if (typeof mcuVersion === "string" && mcuVersion.endsWith(" own")) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff30]); // dimming_curve
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff32]); // fade_on_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff33]); // fade_off_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff34]); // fade_off_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff35]); // hold_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff36]); // hold_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            // Open Dimmer (any version): the module sends the MCU version (Basic 0xff12, e.g.
+            // after an update of the MCU alone) and, from 2.2.0, the health report to the
+            // Basic cluster's bindings (no reporting entry): bound to the coordinator. A stock
+            // MCU: nothing of it. From 2.2.0 its settings per channel are read once too.
+            const openDimmer = ownVersionNumbers(mcuVersion) !== undefined;
+            const openDimmer22 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), OPEN_DIMMER_2_2);
+            const openDimmer2114 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), "2.1.14");
+            if (openDimmer) {
+                try {
+                    await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    if (openDimmer22) await mcuEndpoint.read("genBasic", [0xff48]); // health report
+                } catch (error) {
+                    // not answered now; bound at the next configure, the report comes within 10 min
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5f]); // mcu_build
+                } catch (error) {
+                    // an older build without it, or not answered now; reported at the MCU's next start
+                }
+            } else if (mcuVersion !== undefined) {
+                // A module with the SWD master (the SW token, mcu_flasher.c) reports its status
+                // to the Basic cluster's bindings too: bound with the stock MCU as well, so that
+                // an install at a later power-up and the Open Dimmer version it brings reach
+                // Zigbee2MQTT without another configure. The status is read once: mcu_firmware
+                // tells an install that waits for a power cycle. (Not for a module that did not
+                // answer at all: offline.)
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff50]); // mcu_flasher_status
+                    if (result?.[0xff50] !== undefined) {
+                        await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    }
+                } catch (error) {
+                    // no SWD master (no SW token, an older build) or not answered now
+                }
+            }
+            if (mcuVersion !== undefined) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff59]); // factory_identity
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5d]); // nwk_command_security
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+            }
+
+
+
+            const dimmer1Dp = 1;
+            const dimmer1 = device.getEndpoint(dimmer1Dp);
+            await reporting.bind(dimmer1, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer1, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer1.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]]]) {
+                try {
+                    await dimmer1.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer1, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer1.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+            if (openDimmer2114) {
+                try {
+                    await dimmer1.read("genLevelCtrl", [0xff12]); // brightness_fade_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            if (openDimmer22) {
+                for (const [cluster, attrs] of [["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11, 0xff15, 0xff16]],
+                                                ["genLevelCtrl", ["startUpCurrentLevel", "options", 0xff11]],
+                                                ["lightingBallastCfg", [0xff10, 0xff11, 0xff12]],
+                                                ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                                // (a read of its own: a build before it refuses it, not the ones above;
+                                                // both remote settings)
+                                                ["genLevelCtrl", [0xff13]]]) {
+                    try {
+                        await dimmer1.read(cluster, attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+            }
+        },
+        ota: true,
+    },
+    {
+        zigbeeModel: [
+            "TS0601-ZDMS16-1",
+        ],
+        model: "ZDMS16-1",
+        vendor: "Tuya-custom",
+        description: "Custom switch (https://github.com/romasku/tuya-zigbee-switch)",
+        extend: [
+            deviceEndpoints({ endpoints: {"dimmer": 1, } }),
+            romasku.ownMcuOption(),
+            romasku.mcuVersionMeta(),
+            romasku.dimmerTransition(["dimmer"]),
+            light({ endpointNames: ["dimmer"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "dimmer"),
+            romasku.dimmerMaxLevel("max_level", "dimmer"),
+            romasku.dimmerOnLevel("on_level", "dimmer"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "dimmer",
+                attrId: 0xff30,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).",
+                minMcu: 2,
+            }),
+            romasku.dimmerPowerOnChannel("dimmer"),
+            romasku.dimmerSwitchType("switch_type", "dimmer"),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "dimmer",
+                attrId: 0xff32,
+                description: "Fade from dark to full when switched on (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "dimmer",
+                attrId: 0xff33,
+                description: "Fade from full to dark when switched off (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "dimmer",
+                attrId: 0xff34,
+                description: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "dimmer",
+                attrId: 0xff35,
+                description: "Wall switch hold over the whole range (Open Dimmer firmware)",
+                valueMin: 100,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "dimmer",
+                attrId: 0xff36,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.dimmerCountdown("dimmer"),
+            romasku.dimmerSwitchMode("dimmer"),
+            romasku.dimmerFastPress("dimmer"),
+            romasku.dimmerLongPressFromOff("dimmer"),
+            romasku.dimmerDoubleTapFull("dimmer"),
+            romasku.dimmerStartupLevel("dimmer"),
+            romasku.dimmerStartBoost("dimmer"),
+            romasku.dimmerLampCompensation("dimmer"),
+            romasku.dimmerCustomCurve("dimmer"),
+            romasku.dimmerExecuteIfOff("dimmer"),
+            romasku.dimmerOnLevelLocal("dimmer"),
+            romasku.dimmerBrightnessFadeTime("dimmer"),
+            romasku.dimmerRemoteHoldLocal("dimmer"),
+            romasku.dimmerRemoteDoubleTap("dimmer"),
+            romasku.dimmerBindSetting("bind_mode", "dimmer", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 2): auto = they follow the wall switch in the normal switch_mode (on, off, a hold) and its gestures drive them in detached; off = nothing; mirror = they only follow the wall switch; remote = only its gestures drive them (in the normal switch_mode the channel acts too). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("double_press_action", "dimmer", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What a double press sends to the bound lights when the gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("triple_press_action", "dimmer", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What a triple press sends to the bound lights when the gestures drive them (as double_press_action; default none). Open Dimmer firmware"),
+            romasku.dimmerGestures(["dimmer"]),
+            romasku.dimmerPowerOnPerChannel(["dimmer"]),
+            romasku.dimmerIdentify(["dimmer"]),
+            // Device: technical settings last, on the device itself (no endpoint: they are the
+            // module's, not a channel's; the attributes are endpoint 1's Basic cluster).
+            romasku.mcuVersion("mcu_version"),
+            romasku.mcuFirmware(),
+            romasku.mcuBuild(),
+            romasku.mcuHealth(),
+            romasku.mcuFlasher(),
+            romasku.factoryIdentity(),
+            romasku.nwkCommandSecurity(true),
+            romasku.multiPressResetCount("multi_press_reset_count"),
+            romasku.deviceConfig("device_config"),
+            romasku.deviceConfigExt("device_config_ext"),
+        ],
+        meta: { multiEndpoint: true },
+        onEvent: romasku.dimmerOnLevelRefresh([1]),
+        configure: async (device, coordinatorEndpoint, logger) => {
+            // Right after the conversion from the stock firmware Zigbee2MQTT may still hold the
+            // stock firmware's endpoints (1 and 242): its interview after the OTA can run before
+            // the converted module is back, and answers from its database. Endpoint 2
+            // is then missing, and Zigbee2MQTT would keep the stock endpoints and clusters (the
+            // binds below would fail or miss the wall switch endpoints): interview it again first.
+            if (!device.getEndpoint(2)) {
+                await device.interview(true);
+            }
+            // Right after a module restart the module answers with defaults (0) until the MCU
+            // has sent its values; reading then would leave 0 on the page. Wait for a real MCU
+            // version (a few seconds, longer while the module updates the MCU), then read.
+            // A module that does not answer at all is offline: stop after two failed reads
+            // in a row, 2 s apart (a single failure, e.g. while routes re-form after a
+            // restart, only costs one more try).
+            const mcuEndpoint = device.getEndpoint(1);
+            let mcuVersion;
+            for (let attempt = 0, failures = 0; attempt < 15; attempt++) {
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff12]); // mcu_version
+                    mcuVersion = result?.[0xff12];
+                    failures = 0;
+                } catch (error) {
+                    mcuVersion = undefined; // not answered
+                    if (++failures >= 2) break;
+                }
+                if (realMcuVersion(mcuVersion)) {
+                    await new Promise((resolve) => setTimeout(resolve, 1500)); // the rest of its DP dump
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+            // Settings only Open Dimmer has ("x.y.z own"): a stock MCU's module answers 0 for them.
+            if (typeof mcuVersion === "string" && mcuVersion.endsWith(" own")) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff30]); // dimming_curve
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff32]); // fade_on_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff33]); // fade_off_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff34]); // fade_off_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff35]); // hold_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff36]); // hold_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            // Open Dimmer (any version): the module sends the MCU version (Basic 0xff12, e.g.
+            // after an update of the MCU alone) and, from 2.2.0, the health report to the
+            // Basic cluster's bindings (no reporting entry): bound to the coordinator. A stock
+            // MCU: nothing of it. From 2.2.0 its settings per channel are read once too.
+            const openDimmer = ownVersionNumbers(mcuVersion) !== undefined;
+            const openDimmer22 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), OPEN_DIMMER_2_2);
+            const openDimmer2114 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), "2.1.14");
+            if (openDimmer) {
+                try {
+                    await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    if (openDimmer22) await mcuEndpoint.read("genBasic", [0xff48]); // health report
+                } catch (error) {
+                    // not answered now; bound at the next configure, the report comes within 10 min
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5f]); // mcu_build
+                } catch (error) {
+                    // an older build without it, or not answered now; reported at the MCU's next start
+                }
+            } else if (mcuVersion !== undefined) {
+                // A module with the SWD master (the SW token, mcu_flasher.c) reports its status
+                // to the Basic cluster's bindings too: bound with the stock MCU as well, so that
+                // an install at a later power-up and the Open Dimmer version it brings reach
+                // Zigbee2MQTT without another configure. The status is read once: mcu_firmware
+                // tells an install that waits for a power cycle. (Not for a module that did not
+                // answer at all: offline.)
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff50]); // mcu_flasher_status
+                    if (result?.[0xff50] !== undefined) {
+                        await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    }
+                } catch (error) {
+                    // no SWD master (no SW token, an older build) or not answered now
+                }
+            }
+            if (mcuVersion !== undefined) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff59]); // factory_identity
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5d]); // nwk_command_security
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+            }
+
+
+
+            const dimmer1Dp = 1;
+            const dimmer1 = device.getEndpoint(dimmer1Dp);
+            await reporting.bind(dimmer1, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer1, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer1.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]]]) {
+                try {
+                    await dimmer1.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer1, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer1.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+            if (openDimmer2114) {
+                try {
+                    await dimmer1.read("genLevelCtrl", [0xff12]); // brightness_fade_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            if (openDimmer22) {
+                for (const [cluster, attrs] of [["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11, 0xff15, 0xff16]],
+                                                ["genLevelCtrl", ["startUpCurrentLevel", "options", 0xff11]],
+                                                ["lightingBallastCfg", [0xff10, 0xff11, 0xff12]],
+                                                ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                                // (a read of its own: a build before it refuses it, not the ones above;
+                                                // both remote settings)
+                                                ["genLevelCtrl", [0xff13]]]) {
+                    try {
+                        await dimmer1.read(cluster, attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+            }
+        },
+        ota: true,
+    },
+    {
+        zigbeeModel: [
+            "TS0601-ZDMS16-1",
+        ],
+        model: "ZDMS16-1",
+        vendor: "Tuya-custom",
+        description: "Custom switch (https://github.com/romasku/tuya-zigbee-switch)",
+        extend: [
+            deviceEndpoints({ endpoints: {"dimmer": 1, } }),
+            romasku.ownMcuOption(),
+            romasku.mcuVersionMeta(),
+            romasku.dimmerTransition(["dimmer"]),
+            light({ endpointNames: ["dimmer"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "dimmer"),
+            romasku.dimmerMaxLevel("max_level", "dimmer"),
+            romasku.dimmerOnLevel("on_level", "dimmer"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "dimmer",
+                attrId: 0xff30,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).",
+                minMcu: 2,
+            }),
+            romasku.dimmerPowerOnChannel("dimmer"),
+            romasku.dimmerSwitchType("switch_type", "dimmer"),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "dimmer",
+                attrId: 0xff32,
+                description: "Fade from dark to full when switched on (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "dimmer",
+                attrId: 0xff33,
+                description: "Fade from full to dark when switched off (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "dimmer",
+                attrId: 0xff34,
+                description: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "dimmer",
+                attrId: 0xff35,
+                description: "Wall switch hold over the whole range (Open Dimmer firmware)",
+                valueMin: 100,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "dimmer",
+                attrId: 0xff36,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.dimmerCountdown("dimmer"),
+            romasku.dimmerSwitchMode("dimmer"),
+            romasku.dimmerFastPress("dimmer"),
+            romasku.dimmerLongPressFromOff("dimmer"),
+            romasku.dimmerDoubleTapFull("dimmer"),
+            romasku.dimmerStartupLevel("dimmer"),
+            romasku.dimmerStartBoost("dimmer"),
+            romasku.dimmerLampCompensation("dimmer"),
+            romasku.dimmerCustomCurve("dimmer"),
+            romasku.dimmerExecuteIfOff("dimmer"),
+            romasku.dimmerOnLevelLocal("dimmer"),
+            romasku.dimmerBrightnessFadeTime("dimmer"),
+            romasku.dimmerRemoteHoldLocal("dimmer"),
+            romasku.dimmerRemoteDoubleTap("dimmer"),
+            romasku.dimmerBindSetting("bind_mode", "dimmer", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 2): auto = they follow the wall switch in the normal switch_mode (on, off, a hold) and its gestures drive them in detached; off = nothing; mirror = they only follow the wall switch; remote = only its gestures drive them (in the normal switch_mode the channel acts too). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("double_press_action", "dimmer", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What a double press sends to the bound lights when the gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("triple_press_action", "dimmer", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What a triple press sends to the bound lights when the gestures drive them (as double_press_action; default none). Open Dimmer firmware"),
+            romasku.dimmerGestures(["dimmer"]),
+            romasku.dimmerPowerOnPerChannel(["dimmer"]),
+            romasku.dimmerIdentify(["dimmer"]),
+            // Device: technical settings last, on the device itself (no endpoint: they are the
+            // module's, not a channel's; the attributes are endpoint 1's Basic cluster).
+            romasku.mcuVersion("mcu_version"),
+            romasku.mcuFirmware(),
+            romasku.mcuBuild(),
+            romasku.mcuHealth(),
+            romasku.mcuFlasher(),
+            romasku.factoryIdentity(),
+            romasku.nwkCommandSecurity(true),
+            romasku.multiPressResetCount("multi_press_reset_count"),
+            romasku.deviceConfig("device_config"),
+            romasku.deviceConfigExt("device_config_ext"),
+        ],
+        meta: { multiEndpoint: true },
+        onEvent: romasku.dimmerOnLevelRefresh([1]),
+        configure: async (device, coordinatorEndpoint, logger) => {
+            // Right after the conversion from the stock firmware Zigbee2MQTT may still hold the
+            // stock firmware's endpoints (1 and 242): its interview after the OTA can run before
+            // the converted module is back, and answers from its database. Endpoint 2
+            // is then missing, and Zigbee2MQTT would keep the stock endpoints and clusters (the
+            // binds below would fail or miss the wall switch endpoints): interview it again first.
+            if (!device.getEndpoint(2)) {
+                await device.interview(true);
+            }
+            // Right after a module restart the module answers with defaults (0) until the MCU
+            // has sent its values; reading then would leave 0 on the page. Wait for a real MCU
+            // version (a few seconds, longer while the module updates the MCU), then read.
+            // A module that does not answer at all is offline: stop after two failed reads
+            // in a row, 2 s apart (a single failure, e.g. while routes re-form after a
+            // restart, only costs one more try).
+            const mcuEndpoint = device.getEndpoint(1);
+            let mcuVersion;
+            for (let attempt = 0, failures = 0; attempt < 15; attempt++) {
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff12]); // mcu_version
+                    mcuVersion = result?.[0xff12];
+                    failures = 0;
+                } catch (error) {
+                    mcuVersion = undefined; // not answered
+                    if (++failures >= 2) break;
+                }
+                if (realMcuVersion(mcuVersion)) {
+                    await new Promise((resolve) => setTimeout(resolve, 1500)); // the rest of its DP dump
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+            // Settings only Open Dimmer has ("x.y.z own"): a stock MCU's module answers 0 for them.
+            if (typeof mcuVersion === "string" && mcuVersion.endsWith(" own")) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff30]); // dimming_curve
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff32]); // fade_on_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff33]); // fade_off_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff34]); // fade_off_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff35]); // hold_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff36]); // hold_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            // Open Dimmer (any version): the module sends the MCU version (Basic 0xff12, e.g.
+            // after an update of the MCU alone) and, from 2.2.0, the health report to the
+            // Basic cluster's bindings (no reporting entry): bound to the coordinator. A stock
+            // MCU: nothing of it. From 2.2.0 its settings per channel are read once too.
+            const openDimmer = ownVersionNumbers(mcuVersion) !== undefined;
+            const openDimmer22 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), OPEN_DIMMER_2_2);
+            const openDimmer2114 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), "2.1.14");
+            if (openDimmer) {
+                try {
+                    await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    if (openDimmer22) await mcuEndpoint.read("genBasic", [0xff48]); // health report
+                } catch (error) {
+                    // not answered now; bound at the next configure, the report comes within 10 min
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5f]); // mcu_build
+                } catch (error) {
+                    // an older build without it, or not answered now; reported at the MCU's next start
+                }
+            } else if (mcuVersion !== undefined) {
+                // A module with the SWD master (the SW token, mcu_flasher.c) reports its status
+                // to the Basic cluster's bindings too: bound with the stock MCU as well, so that
+                // an install at a later power-up and the Open Dimmer version it brings reach
+                // Zigbee2MQTT without another configure. The status is read once: mcu_firmware
+                // tells an install that waits for a power cycle. (Not for a module that did not
+                // answer at all: offline.)
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff50]); // mcu_flasher_status
+                    if (result?.[0xff50] !== undefined) {
+                        await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    }
+                } catch (error) {
+                    // no SWD master (no SW token, an older build) or not answered now
+                }
+            }
+            if (mcuVersion !== undefined) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff59]); // factory_identity
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5d]); // nwk_command_security
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+            }
+
+
+
+            const dimmer1Dp = 1;
+            const dimmer1 = device.getEndpoint(dimmer1Dp);
+            await reporting.bind(dimmer1, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer1, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer1.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]]]) {
+                try {
+                    await dimmer1.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer1, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer1.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+            if (openDimmer2114) {
+                try {
+                    await dimmer1.read("genLevelCtrl", [0xff12]); // brightness_fade_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            if (openDimmer22) {
+                for (const [cluster, attrs] of [["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11, 0xff15, 0xff16]],
+                                                ["genLevelCtrl", ["startUpCurrentLevel", "options", 0xff11]],
+                                                ["lightingBallastCfg", [0xff10, 0xff11, 0xff12]],
+                                                ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                                // (a read of its own: a build before it refuses it, not the ones above;
+                                                // both remote settings)
+                                                ["genLevelCtrl", [0xff13]]]) {
+                    try {
+                        await dimmer1.read(cluster, attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+            }
+        },
+        ota: true,
+    },
+    {
+        zigbeeModel: [
+            "TS0601-ZDMS16-1",
+        ],
+        model: "ZDMS16-1",
+        vendor: "Tuya-custom",
+        description: "Custom switch (https://github.com/romasku/tuya-zigbee-switch)",
+        extend: [
+            deviceEndpoints({ endpoints: {"dimmer": 1, } }),
+            romasku.ownMcuOption(),
+            romasku.mcuVersionMeta(),
+            romasku.dimmerTransition(["dimmer"]),
+            light({ endpointNames: ["dimmer"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "dimmer"),
+            romasku.dimmerMaxLevel("max_level", "dimmer"),
+            romasku.dimmerOnLevel("on_level", "dimmer"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "dimmer",
+                attrId: 0xff30,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).",
+                minMcu: 2,
+            }),
+            romasku.dimmerPowerOnChannel("dimmer"),
+            romasku.dimmerSwitchType("switch_type", "dimmer"),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "dimmer",
+                attrId: 0xff32,
+                description: "Fade from dark to full when switched on (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "dimmer",
+                attrId: 0xff33,
+                description: "Fade from full to dark when switched off (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "dimmer",
+                attrId: 0xff34,
+                description: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "dimmer",
+                attrId: 0xff35,
+                description: "Wall switch hold over the whole range (Open Dimmer firmware)",
+                valueMin: 100,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "dimmer",
+                attrId: 0xff36,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.dimmerCountdown("dimmer"),
+            romasku.dimmerSwitchMode("dimmer"),
+            romasku.dimmerFastPress("dimmer"),
+            romasku.dimmerLongPressFromOff("dimmer"),
+            romasku.dimmerDoubleTapFull("dimmer"),
+            romasku.dimmerStartupLevel("dimmer"),
+            romasku.dimmerStartBoost("dimmer"),
+            romasku.dimmerLampCompensation("dimmer"),
+            romasku.dimmerCustomCurve("dimmer"),
+            romasku.dimmerExecuteIfOff("dimmer"),
+            romasku.dimmerOnLevelLocal("dimmer"),
+            romasku.dimmerBrightnessFadeTime("dimmer"),
+            romasku.dimmerRemoteHoldLocal("dimmer"),
+            romasku.dimmerRemoteDoubleTap("dimmer"),
+            romasku.dimmerBindSetting("bind_mode", "dimmer", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 2): auto = they follow the wall switch in the normal switch_mode (on, off, a hold) and its gestures drive them in detached; off = nothing; mirror = they only follow the wall switch; remote = only its gestures drive them (in the normal switch_mode the channel acts too). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("double_press_action", "dimmer", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What a double press sends to the bound lights when the gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("triple_press_action", "dimmer", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What a triple press sends to the bound lights when the gestures drive them (as double_press_action; default none). Open Dimmer firmware"),
+            romasku.dimmerGestures(["dimmer"]),
+            romasku.dimmerPowerOnPerChannel(["dimmer"]),
+            romasku.dimmerIdentify(["dimmer"]),
+            // Device: technical settings last, on the device itself (no endpoint: they are the
+            // module's, not a channel's; the attributes are endpoint 1's Basic cluster).
+            romasku.mcuVersion("mcu_version"),
+            romasku.mcuFirmware(),
+            romasku.mcuBuild(),
+            romasku.mcuHealth(),
+            romasku.mcuFlasher(),
+            romasku.factoryIdentity(),
+            romasku.nwkCommandSecurity(true),
+            romasku.multiPressResetCount("multi_press_reset_count"),
+            romasku.deviceConfig("device_config"),
+            romasku.deviceConfigExt("device_config_ext"),
+        ],
+        meta: { multiEndpoint: true },
+        onEvent: romasku.dimmerOnLevelRefresh([1]),
+        configure: async (device, coordinatorEndpoint, logger) => {
+            // Right after the conversion from the stock firmware Zigbee2MQTT may still hold the
+            // stock firmware's endpoints (1 and 242): its interview after the OTA can run before
+            // the converted module is back, and answers from its database. Endpoint 2
+            // is then missing, and Zigbee2MQTT would keep the stock endpoints and clusters (the
+            // binds below would fail or miss the wall switch endpoints): interview it again first.
+            if (!device.getEndpoint(2)) {
+                await device.interview(true);
+            }
+            // Right after a module restart the module answers with defaults (0) until the MCU
+            // has sent its values; reading then would leave 0 on the page. Wait for a real MCU
+            // version (a few seconds, longer while the module updates the MCU), then read.
+            // A module that does not answer at all is offline: stop after two failed reads
+            // in a row, 2 s apart (a single failure, e.g. while routes re-form after a
+            // restart, only costs one more try).
+            const mcuEndpoint = device.getEndpoint(1);
+            let mcuVersion;
+            for (let attempt = 0, failures = 0; attempt < 15; attempt++) {
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff12]); // mcu_version
+                    mcuVersion = result?.[0xff12];
+                    failures = 0;
+                } catch (error) {
+                    mcuVersion = undefined; // not answered
+                    if (++failures >= 2) break;
+                }
+                if (realMcuVersion(mcuVersion)) {
+                    await new Promise((resolve) => setTimeout(resolve, 1500)); // the rest of its DP dump
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+            // Settings only Open Dimmer has ("x.y.z own"): a stock MCU's module answers 0 for them.
+            if (typeof mcuVersion === "string" && mcuVersion.endsWith(" own")) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff30]); // dimming_curve
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff32]); // fade_on_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff33]); // fade_off_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff34]); // fade_off_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff35]); // hold_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff36]); // hold_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            // Open Dimmer (any version): the module sends the MCU version (Basic 0xff12, e.g.
+            // after an update of the MCU alone) and, from 2.2.0, the health report to the
+            // Basic cluster's bindings (no reporting entry): bound to the coordinator. A stock
+            // MCU: nothing of it. From 2.2.0 its settings per channel are read once too.
+            const openDimmer = ownVersionNumbers(mcuVersion) !== undefined;
+            const openDimmer22 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), OPEN_DIMMER_2_2);
+            const openDimmer2114 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), "2.1.14");
+            if (openDimmer) {
+                try {
+                    await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    if (openDimmer22) await mcuEndpoint.read("genBasic", [0xff48]); // health report
+                } catch (error) {
+                    // not answered now; bound at the next configure, the report comes within 10 min
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5f]); // mcu_build
+                } catch (error) {
+                    // an older build without it, or not answered now; reported at the MCU's next start
+                }
+            } else if (mcuVersion !== undefined) {
+                // A module with the SWD master (the SW token, mcu_flasher.c) reports its status
+                // to the Basic cluster's bindings too: bound with the stock MCU as well, so that
+                // an install at a later power-up and the Open Dimmer version it brings reach
+                // Zigbee2MQTT without another configure. The status is read once: mcu_firmware
+                // tells an install that waits for a power cycle. (Not for a module that did not
+                // answer at all: offline.)
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff50]); // mcu_flasher_status
+                    if (result?.[0xff50] !== undefined) {
+                        await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    }
+                } catch (error) {
+                    // no SWD master (no SW token, an older build) or not answered now
+                }
+            }
+            if (mcuVersion !== undefined) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff59]); // factory_identity
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5d]); // nwk_command_security
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+            }
+
+
+
+            const dimmer1Dp = 1;
+            const dimmer1 = device.getEndpoint(dimmer1Dp);
+            await reporting.bind(dimmer1, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer1, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer1.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]]]) {
+                try {
+                    await dimmer1.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer1, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer1.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+            if (openDimmer2114) {
+                try {
+                    await dimmer1.read("genLevelCtrl", [0xff12]); // brightness_fade_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            if (openDimmer22) {
+                for (const [cluster, attrs] of [["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11, 0xff15, 0xff16]],
+                                                ["genLevelCtrl", ["startUpCurrentLevel", "options", 0xff11]],
+                                                ["lightingBallastCfg", [0xff10, 0xff11, 0xff12]],
+                                                ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                                // (a read of its own: a build before it refuses it, not the ones above;
+                                                // both remote settings)
+                                                ["genLevelCtrl", [0xff13]]]) {
+                    try {
+                        await dimmer1.read(cluster, attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+            }
+        },
+        ota: true,
+    },
+    {
+        zigbeeModel: [
+            "TS0601-ZDMS16-1",
+        ],
+        model: "ZDMS16-1",
+        vendor: "Tuya-custom",
+        description: "Custom switch (https://github.com/romasku/tuya-zigbee-switch)",
+        extend: [
+            deviceEndpoints({ endpoints: {"dimmer": 1, } }),
+            romasku.ownMcuOption(),
+            romasku.mcuVersionMeta(),
+            romasku.dimmerTransition(["dimmer"]),
+            light({ endpointNames: ["dimmer"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "dimmer"),
+            romasku.dimmerMaxLevel("max_level", "dimmer"),
+            romasku.dimmerOnLevel("on_level", "dimmer"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "dimmer",
+                attrId: 0xff30,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).",
+                minMcu: 2,
+            }),
+            romasku.dimmerPowerOnChannel("dimmer"),
+            romasku.dimmerSwitchType("switch_type", "dimmer"),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "dimmer",
+                attrId: 0xff32,
+                description: "Fade from dark to full when switched on (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "dimmer",
+                attrId: 0xff33,
+                description: "Fade from full to dark when switched off (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "dimmer",
+                attrId: 0xff34,
+                description: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "dimmer",
+                attrId: 0xff35,
+                description: "Wall switch hold over the whole range (Open Dimmer firmware)",
+                valueMin: 100,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "dimmer",
+                attrId: 0xff36,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.dimmerCountdown("dimmer"),
+            romasku.dimmerSwitchMode("dimmer"),
+            romasku.dimmerFastPress("dimmer"),
+            romasku.dimmerLongPressFromOff("dimmer"),
+            romasku.dimmerDoubleTapFull("dimmer"),
+            romasku.dimmerStartupLevel("dimmer"),
+            romasku.dimmerStartBoost("dimmer"),
+            romasku.dimmerLampCompensation("dimmer"),
+            romasku.dimmerCustomCurve("dimmer"),
+            romasku.dimmerExecuteIfOff("dimmer"),
+            romasku.dimmerOnLevelLocal("dimmer"),
+            romasku.dimmerBrightnessFadeTime("dimmer"),
+            romasku.dimmerRemoteHoldLocal("dimmer"),
+            romasku.dimmerRemoteDoubleTap("dimmer"),
+            romasku.dimmerBindSetting("bind_mode", "dimmer", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 2): auto = they follow the wall switch in the normal switch_mode (on, off, a hold) and its gestures drive them in detached; off = nothing; mirror = they only follow the wall switch; remote = only its gestures drive them (in the normal switch_mode the channel acts too). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("double_press_action", "dimmer", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What a double press sends to the bound lights when the gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("triple_press_action", "dimmer", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What a triple press sends to the bound lights when the gestures drive them (as double_press_action; default none). Open Dimmer firmware"),
+            romasku.dimmerGestures(["dimmer"]),
+            romasku.dimmerPowerOnPerChannel(["dimmer"]),
+            romasku.dimmerIdentify(["dimmer"]),
+            // Device: technical settings last, on the device itself (no endpoint: they are the
+            // module's, not a channel's; the attributes are endpoint 1's Basic cluster).
+            romasku.mcuVersion("mcu_version"),
+            romasku.mcuFirmware(),
+            romasku.mcuBuild(),
+            romasku.mcuHealth(),
+            romasku.mcuFlasher(),
+            romasku.factoryIdentity(),
+            romasku.nwkCommandSecurity(true),
+            romasku.multiPressResetCount("multi_press_reset_count"),
+            romasku.deviceConfig("device_config"),
+            romasku.deviceConfigExt("device_config_ext"),
+        ],
+        meta: { multiEndpoint: true },
+        onEvent: romasku.dimmerOnLevelRefresh([1]),
+        configure: async (device, coordinatorEndpoint, logger) => {
+            // Right after the conversion from the stock firmware Zigbee2MQTT may still hold the
+            // stock firmware's endpoints (1 and 242): its interview after the OTA can run before
+            // the converted module is back, and answers from its database. Endpoint 2
+            // is then missing, and Zigbee2MQTT would keep the stock endpoints and clusters (the
+            // binds below would fail or miss the wall switch endpoints): interview it again first.
+            if (!device.getEndpoint(2)) {
+                await device.interview(true);
+            }
+            // Right after a module restart the module answers with defaults (0) until the MCU
+            // has sent its values; reading then would leave 0 on the page. Wait for a real MCU
+            // version (a few seconds, longer while the module updates the MCU), then read.
+            // A module that does not answer at all is offline: stop after two failed reads
+            // in a row, 2 s apart (a single failure, e.g. while routes re-form after a
+            // restart, only costs one more try).
+            const mcuEndpoint = device.getEndpoint(1);
+            let mcuVersion;
+            for (let attempt = 0, failures = 0; attempt < 15; attempt++) {
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff12]); // mcu_version
+                    mcuVersion = result?.[0xff12];
+                    failures = 0;
+                } catch (error) {
+                    mcuVersion = undefined; // not answered
+                    if (++failures >= 2) break;
+                }
+                if (realMcuVersion(mcuVersion)) {
+                    await new Promise((resolve) => setTimeout(resolve, 1500)); // the rest of its DP dump
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+            // Settings only Open Dimmer has ("x.y.z own"): a stock MCU's module answers 0 for them.
+            if (typeof mcuVersion === "string" && mcuVersion.endsWith(" own")) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff30]); // dimming_curve
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff32]); // fade_on_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff33]); // fade_off_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff34]); // fade_off_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff35]); // hold_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff36]); // hold_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            // Open Dimmer (any version): the module sends the MCU version (Basic 0xff12, e.g.
+            // after an update of the MCU alone) and, from 2.2.0, the health report to the
+            // Basic cluster's bindings (no reporting entry): bound to the coordinator. A stock
+            // MCU: nothing of it. From 2.2.0 its settings per channel are read once too.
+            const openDimmer = ownVersionNumbers(mcuVersion) !== undefined;
+            const openDimmer22 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), OPEN_DIMMER_2_2);
+            const openDimmer2114 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), "2.1.14");
+            if (openDimmer) {
+                try {
+                    await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    if (openDimmer22) await mcuEndpoint.read("genBasic", [0xff48]); // health report
+                } catch (error) {
+                    // not answered now; bound at the next configure, the report comes within 10 min
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5f]); // mcu_build
+                } catch (error) {
+                    // an older build without it, or not answered now; reported at the MCU's next start
+                }
+            } else if (mcuVersion !== undefined) {
+                // A module with the SWD master (the SW token, mcu_flasher.c) reports its status
+                // to the Basic cluster's bindings too: bound with the stock MCU as well, so that
+                // an install at a later power-up and the Open Dimmer version it brings reach
+                // Zigbee2MQTT without another configure. The status is read once: mcu_firmware
+                // tells an install that waits for a power cycle. (Not for a module that did not
+                // answer at all: offline.)
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff50]); // mcu_flasher_status
+                    if (result?.[0xff50] !== undefined) {
+                        await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    }
+                } catch (error) {
+                    // no SWD master (no SW token, an older build) or not answered now
+                }
+            }
+            if (mcuVersion !== undefined) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff59]); // factory_identity
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5d]); // nwk_command_security
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+            }
+
+
+
+            const dimmer1Dp = 1;
+            const dimmer1 = device.getEndpoint(dimmer1Dp);
+            await reporting.bind(dimmer1, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer1, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer1.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]]]) {
+                try {
+                    await dimmer1.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer1, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer1.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+            if (openDimmer2114) {
+                try {
+                    await dimmer1.read("genLevelCtrl", [0xff12]); // brightness_fade_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            if (openDimmer22) {
+                for (const [cluster, attrs] of [["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11, 0xff15, 0xff16]],
+                                                ["genLevelCtrl", ["startUpCurrentLevel", "options", 0xff11]],
+                                                ["lightingBallastCfg", [0xff10, 0xff11, 0xff12]],
+                                                ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                                // (a read of its own: a build before it refuses it, not the ones above;
+                                                // both remote settings)
+                                                ["genLevelCtrl", [0xff13]]]) {
+                    try {
+                        await dimmer1.read(cluster, attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+            }
+        },
+        ota: true,
+    },
+    {
+        zigbeeModel: [
+            "TS0601-ZDMS16-2",
+        ],
+        model: "ZDMS16-2",
+        vendor: "Tuya-custom",
+        description: "Custom switch (https://github.com/romasku/tuya-zigbee-switch)",
+        extend: [
+            deviceEndpoints({ endpoints: {"l1": 1, "l2": 2, } }),
+            romasku.ownMcuOption(),
+            romasku.mcuVersionMeta(),
+            romasku.dimmerTransition(["l1", "l2"]),
+            light({ endpointNames: ["l1"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "l1"),
+            romasku.dimmerMaxLevel("max_level", "l1"),
+            romasku.dimmerOnLevel("on_level", "l1"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "l1",
+                attrId: 0xff30,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).",
+                minMcu: 2,
+            }),
+            romasku.dimmerPowerOnChannel("l1"),
+            romasku.dimmerSwitchType("switch_type", "l1"),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "l1",
+                attrId: 0xff32,
+                description: "Fade from dark to full when switched on (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "l1",
+                attrId: 0xff33,
+                description: "Fade from full to dark when switched off (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "l1",
+                attrId: 0xff34,
+                description: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "l1",
+                attrId: 0xff35,
+                description: "Wall switch hold over the whole range (Open Dimmer firmware)",
+                valueMin: 100,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "l1",
+                attrId: 0xff36,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.dimmerCountdown("l1"),
+            romasku.dimmerSwitchMode("l1"),
+            romasku.dimmerFastPress("l1"),
+            romasku.dimmerLongPressFromOff("l1"),
+            romasku.dimmerDoubleTapFull("l1"),
+            romasku.dimmerStartupLevel("l1"),
+            romasku.dimmerStartBoost("l1"),
+            romasku.dimmerLampCompensation("l1"),
+            romasku.dimmerCustomCurve("l1"),
+            romasku.dimmerExecuteIfOff("l1"),
+            romasku.dimmerOnLevelLocal("l1"),
+            romasku.dimmerBrightnessFadeTime("l1"),
+            romasku.dimmerRemoteHoldLocal("l1"),
+            romasku.dimmerRemoteDoubleTap("l1"),
+            romasku.dimmerBindSetting("bind_mode", "l1", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 3): auto = they follow the wall switch in the normal switch_mode (on, off, a hold) and its gestures drive them in detached; off = nothing; mirror = they only follow the wall switch; remote = only its gestures drive them (in the normal switch_mode the channel acts too). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("double_press_action", "l1", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What a double press sends to the bound lights when the gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("triple_press_action", "l1", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What a triple press sends to the bound lights when the gestures drive them (as double_press_action; default none). Open Dimmer firmware"),
+            ...romasku.dimmerFollow("l1", ["l1", "l2"]),
+            light({ endpointNames: ["l2"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "l2"),
+            romasku.dimmerMaxLevel("max_level", "l2"),
+            romasku.dimmerOnLevel("on_level", "l2"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "l2",
+                attrId: 0xff31,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).",
+                minMcu: 2,
+            }),
+            romasku.dimmerPowerOnChannel("l2"),
+            romasku.dimmerSwitchType("switch_type", "l2"),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "l2",
+                attrId: 0xff37,
+                description: "Fade from dark to full when switched on (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "l2",
+                attrId: 0xff38,
+                description: "Fade from full to dark when switched off (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "l2",
+                attrId: 0xff39,
+                description: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "l2",
+                attrId: 0xff3a,
+                description: "Wall switch hold over the whole range (Open Dimmer firmware)",
+                valueMin: 100,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "l2",
+                attrId: 0xff3b,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.dimmerCountdown("l2"),
+            romasku.dimmerSwitchMode("l2"),
+            romasku.dimmerFastPress("l2"),
+            romasku.dimmerLongPressFromOff("l2"),
+            romasku.dimmerDoubleTapFull("l2"),
+            romasku.dimmerStartupLevel("l2"),
+            romasku.dimmerStartBoost("l2"),
+            romasku.dimmerLampCompensation("l2"),
+            romasku.dimmerCustomCurve("l2"),
+            romasku.dimmerExecuteIfOff("l2"),
+            romasku.dimmerOnLevelLocal("l2"),
+            romasku.dimmerBrightnessFadeTime("l2"),
+            romasku.dimmerRemoteHoldLocal("l2"),
+            romasku.dimmerRemoteDoubleTap("l2"),
+            romasku.dimmerBindSetting("bind_mode", "l2", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 4): auto = they follow the wall switch in the normal switch_mode (on, off, a hold) and its gestures drive them in detached; off = nothing; mirror = they only follow the wall switch; remote = only its gestures drive them (in the normal switch_mode the channel acts too). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("double_press_action", "l2", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What a double press sends to the bound lights when the gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("triple_press_action", "l2", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What a triple press sends to the bound lights when the gestures drive them (as double_press_action; default none). Open Dimmer firmware"),
+            ...romasku.dimmerFollow("l2", ["l1", "l2"]),
+            romasku.dimmerGestures(["l1", "l2"]),
+            romasku.dimmerPowerOnPerChannel(["l1", "l2"]),
+            romasku.dimmerIdentify(["l1", "l2"]),
+            // Device: technical settings last, on the device itself (no endpoint: they are the
+            // module's, not a channel's; the attributes are endpoint 1's Basic cluster).
+            romasku.mcuVersion("mcu_version"),
+            romasku.mcuFirmware(),
+            romasku.mcuBuild(),
+            romasku.mcuHealth(),
+            romasku.mcuFlasher(),
+            romasku.factoryIdentity(),
+            romasku.nwkCommandSecurity(true),
+            romasku.multiPressResetCount("multi_press_reset_count"),
+            romasku.deviceConfig("device_config"),
+            romasku.deviceConfigExt("device_config_ext"),
+        ],
+        meta: { multiEndpoint: true },
+        onEvent: romasku.dimmerOnLevelRefresh([1, 2]),
+        configure: async (device, coordinatorEndpoint, logger) => {
+            // Right after the conversion from the stock firmware Zigbee2MQTT may still hold the
+            // stock firmware's endpoints (1 and 242): its interview after the OTA can run before
+            // the converted module is back, and answers from its database. Endpoint 2
+            // is then missing, and Zigbee2MQTT would keep the stock endpoints and clusters (the
+            // binds below would fail or miss the wall switch endpoints): interview it again first.
+            if (!device.getEndpoint(2)) {
+                await device.interview(true);
+            }
+            // Right after a module restart the module answers with defaults (0) until the MCU
+            // has sent its values; reading then would leave 0 on the page. Wait for a real MCU
+            // version (a few seconds, longer while the module updates the MCU), then read.
+            // A module that does not answer at all is offline: stop after two failed reads
+            // in a row, 2 s apart (a single failure, e.g. while routes re-form after a
+            // restart, only costs one more try).
+            const mcuEndpoint = device.getEndpoint(1);
+            let mcuVersion;
+            for (let attempt = 0, failures = 0; attempt < 15; attempt++) {
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff12]); // mcu_version
+                    mcuVersion = result?.[0xff12];
+                    failures = 0;
+                } catch (error) {
+                    mcuVersion = undefined; // not answered
+                    if (++failures >= 2) break;
+                }
+                if (realMcuVersion(mcuVersion)) {
+                    await new Promise((resolve) => setTimeout(resolve, 1500)); // the rest of its DP dump
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+            // Settings only Open Dimmer has ("x.y.z own"): a stock MCU's module answers 0 for them.
+            if (typeof mcuVersion === "string" && mcuVersion.endsWith(" own")) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff30]); // dimming_curve
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff31]); // dimming_curve
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff32]); // fade_on_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff33]); // fade_off_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff34]); // fade_off_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff35]); // hold_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff36]); // hold_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff37]); // fade_on_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff38]); // fade_off_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff39]); // fade_off_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff3a]); // hold_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff3b]); // hold_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            // Open Dimmer (any version): the module sends the MCU version (Basic 0xff12, e.g.
+            // after an update of the MCU alone) and, from 2.2.0, the health report to the
+            // Basic cluster's bindings (no reporting entry): bound to the coordinator. A stock
+            // MCU: nothing of it. From 2.2.0 its settings per channel are read once too.
+            const openDimmer = ownVersionNumbers(mcuVersion) !== undefined;
+            const openDimmer22 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), OPEN_DIMMER_2_2);
+            const openDimmer2114 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), "2.1.14");
+            if (openDimmer) {
+                try {
+                    await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    if (openDimmer22) await mcuEndpoint.read("genBasic", [0xff48]); // health report
+                } catch (error) {
+                    // not answered now; bound at the next configure, the report comes within 10 min
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5f]); // mcu_build
+                } catch (error) {
+                    // an older build without it, or not answered now; reported at the MCU's next start
+                }
+            } else if (mcuVersion !== undefined) {
+                // A module with the SWD master (the SW token, mcu_flasher.c) reports its status
+                // to the Basic cluster's bindings too: bound with the stock MCU as well, so that
+                // an install at a later power-up and the Open Dimmer version it brings reach
+                // Zigbee2MQTT without another configure. The status is read once: mcu_firmware
+                // tells an install that waits for a power cycle. (Not for a module that did not
+                // answer at all: offline.)
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff50]); // mcu_flasher_status
+                    if (result?.[0xff50] !== undefined) {
+                        await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    }
+                } catch (error) {
+                    // no SWD master (no SW token, an older build) or not answered now
+                }
+            }
+            if (mcuVersion !== undefined) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff59]); // factory_identity
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5d]); // nwk_command_security
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+            }
+
+
+
+            const dimmer1Dp = 1;
+            const dimmer1 = device.getEndpoint(dimmer1Dp);
+            await reporting.bind(dimmer1, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer1, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer1.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]]]) {
+                try {
+                    await dimmer1.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer1, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer1.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+            if (openDimmer2114) {
+                try {
+                    await dimmer1.read("genLevelCtrl", [0xff12]); // brightness_fade_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            if (openDimmer22) {
+                for (const [cluster, attrs] of [["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11, 0xff15, 0xff16]],
+                                                ["genLevelCtrl", ["startUpCurrentLevel", "options", 0xff11]],
+                                                ["lightingBallastCfg", [0xff10, 0xff11, 0xff12]],
+                                                ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                                ["genOnOffSwitchCfg", [0xff17, 0xff18, 0xff19]],
+                                                // (a read of its own: a build before it refuses it, not the ones above;
+                                                // both remote settings)
+                                                ["genLevelCtrl", [0xff13]]]) {
+                    try {
+                        await dimmer1.read(cluster, attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+            }
+            const dimmer2Dp = 2;
+            const dimmer2 = device.getEndpoint(dimmer2Dp);
+            await reporting.bind(dimmer2, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer2, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer2.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]]]) {
+                try {
+                    await dimmer2.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer2, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer2.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+            if (openDimmer2114) {
+                try {
+                    await dimmer2.read("genLevelCtrl", [0xff12]); // brightness_fade_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            if (openDimmer22) {
+                for (const [cluster, attrs] of [["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11, 0xff15, 0xff16]],
+                                                ["genLevelCtrl", ["startUpCurrentLevel", "options", 0xff11]],
+                                                ["lightingBallastCfg", [0xff10, 0xff11, 0xff12]],
+                                                ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                                ["genOnOffSwitchCfg", [0xff17, 0xff18, 0xff19]],
+                                                // (a read of its own: a build before it refuses it, not the ones above;
+                                                // both remote settings)
+                                                ["genLevelCtrl", [0xff13]]]) {
+                    try {
+                        await dimmer2.read(cluster, attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+            }
+        },
+        ota: true,
+    },
+    {
+        zigbeeModel: [
+            "TS0601-ZDMS16-2",
+        ],
+        model: "ZDMS16-2",
+        vendor: "Tuya-custom",
+        description: "Custom switch (https://github.com/romasku/tuya-zigbee-switch)",
+        extend: [
+            deviceEndpoints({ endpoints: {"l1": 1, "l2": 2, } }),
+            romasku.ownMcuOption(),
+            romasku.mcuVersionMeta(),
+            romasku.dimmerTransition(["l1", "l2"]),
+            light({ endpointNames: ["l1"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "l1"),
+            romasku.dimmerMaxLevel("max_level", "l1"),
+            romasku.dimmerOnLevel("on_level", "l1"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "l1",
+                attrId: 0xff30,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).",
+                minMcu: 2,
+            }),
+            romasku.dimmerPowerOnChannel("l1"),
+            romasku.dimmerSwitchType("switch_type", "l1"),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "l1",
+                attrId: 0xff32,
+                description: "Fade from dark to full when switched on (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "l1",
+                attrId: 0xff33,
+                description: "Fade from full to dark when switched off (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "l1",
+                attrId: 0xff34,
+                description: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "l1",
+                attrId: 0xff35,
+                description: "Wall switch hold over the whole range (Open Dimmer firmware)",
+                valueMin: 100,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "l1",
+                attrId: 0xff36,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.dimmerCountdown("l1"),
+            romasku.dimmerSwitchMode("l1"),
+            romasku.dimmerFastPress("l1"),
+            romasku.dimmerLongPressFromOff("l1"),
+            romasku.dimmerDoubleTapFull("l1"),
+            romasku.dimmerStartupLevel("l1"),
+            romasku.dimmerStartBoost("l1"),
+            romasku.dimmerLampCompensation("l1"),
+            romasku.dimmerCustomCurve("l1"),
+            romasku.dimmerExecuteIfOff("l1"),
+            romasku.dimmerOnLevelLocal("l1"),
+            romasku.dimmerBrightnessFadeTime("l1"),
+            romasku.dimmerRemoteHoldLocal("l1"),
+            romasku.dimmerRemoteDoubleTap("l1"),
+            romasku.dimmerBindSetting("bind_mode", "l1", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 3): auto = they follow the wall switch in the normal switch_mode (on, off, a hold) and its gestures drive them in detached; off = nothing; mirror = they only follow the wall switch; remote = only its gestures drive them (in the normal switch_mode the channel acts too). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("double_press_action", "l1", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What a double press sends to the bound lights when the gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("triple_press_action", "l1", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What a triple press sends to the bound lights when the gestures drive them (as double_press_action; default none). Open Dimmer firmware"),
+            ...romasku.dimmerFollow("l1", ["l1", "l2"]),
+            light({ endpointNames: ["l2"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "l2"),
+            romasku.dimmerMaxLevel("max_level", "l2"),
+            romasku.dimmerOnLevel("on_level", "l2"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "l2",
+                attrId: 0xff31,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).",
+                minMcu: 2,
+            }),
+            romasku.dimmerPowerOnChannel("l2"),
+            romasku.dimmerSwitchType("switch_type", "l2"),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "l2",
+                attrId: 0xff37,
+                description: "Fade from dark to full when switched on (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "l2",
+                attrId: 0xff38,
+                description: "Fade from full to dark when switched off (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "l2",
+                attrId: 0xff39,
+                description: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "l2",
+                attrId: 0xff3a,
+                description: "Wall switch hold over the whole range (Open Dimmer firmware)",
+                valueMin: 100,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "l2",
+                attrId: 0xff3b,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.dimmerCountdown("l2"),
+            romasku.dimmerSwitchMode("l2"),
+            romasku.dimmerFastPress("l2"),
+            romasku.dimmerLongPressFromOff("l2"),
+            romasku.dimmerDoubleTapFull("l2"),
+            romasku.dimmerStartupLevel("l2"),
+            romasku.dimmerStartBoost("l2"),
+            romasku.dimmerLampCompensation("l2"),
+            romasku.dimmerCustomCurve("l2"),
+            romasku.dimmerExecuteIfOff("l2"),
+            romasku.dimmerOnLevelLocal("l2"),
+            romasku.dimmerBrightnessFadeTime("l2"),
+            romasku.dimmerRemoteHoldLocal("l2"),
+            romasku.dimmerRemoteDoubleTap("l2"),
+            romasku.dimmerBindSetting("bind_mode", "l2", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 4): auto = they follow the wall switch in the normal switch_mode (on, off, a hold) and its gestures drive them in detached; off = nothing; mirror = they only follow the wall switch; remote = only its gestures drive them (in the normal switch_mode the channel acts too). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("double_press_action", "l2", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What a double press sends to the bound lights when the gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("triple_press_action", "l2", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What a triple press sends to the bound lights when the gestures drive them (as double_press_action; default none). Open Dimmer firmware"),
+            ...romasku.dimmerFollow("l2", ["l1", "l2"]),
+            romasku.dimmerGestures(["l1", "l2"]),
+            romasku.dimmerPowerOnPerChannel(["l1", "l2"]),
+            romasku.dimmerIdentify(["l1", "l2"]),
+            // Device: technical settings last, on the device itself (no endpoint: they are the
+            // module's, not a channel's; the attributes are endpoint 1's Basic cluster).
+            romasku.mcuVersion("mcu_version"),
+            romasku.mcuFirmware(),
+            romasku.mcuBuild(),
+            romasku.mcuHealth(),
+            romasku.mcuFlasher(),
+            romasku.factoryIdentity(),
+            romasku.nwkCommandSecurity(true),
+            romasku.multiPressResetCount("multi_press_reset_count"),
+            romasku.deviceConfig("device_config"),
+            romasku.deviceConfigExt("device_config_ext"),
+        ],
+        meta: { multiEndpoint: true },
+        onEvent: romasku.dimmerOnLevelRefresh([1, 2]),
+        configure: async (device, coordinatorEndpoint, logger) => {
+            // Right after the conversion from the stock firmware Zigbee2MQTT may still hold the
+            // stock firmware's endpoints (1 and 242): its interview after the OTA can run before
+            // the converted module is back, and answers from its database. Endpoint 2
+            // is then missing, and Zigbee2MQTT would keep the stock endpoints and clusters (the
+            // binds below would fail or miss the wall switch endpoints): interview it again first.
+            if (!device.getEndpoint(2)) {
+                await device.interview(true);
+            }
+            // Right after a module restart the module answers with defaults (0) until the MCU
+            // has sent its values; reading then would leave 0 on the page. Wait for a real MCU
+            // version (a few seconds, longer while the module updates the MCU), then read.
+            // A module that does not answer at all is offline: stop after two failed reads
+            // in a row, 2 s apart (a single failure, e.g. while routes re-form after a
+            // restart, only costs one more try).
+            const mcuEndpoint = device.getEndpoint(1);
+            let mcuVersion;
+            for (let attempt = 0, failures = 0; attempt < 15; attempt++) {
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff12]); // mcu_version
+                    mcuVersion = result?.[0xff12];
+                    failures = 0;
+                } catch (error) {
+                    mcuVersion = undefined; // not answered
+                    if (++failures >= 2) break;
+                }
+                if (realMcuVersion(mcuVersion)) {
+                    await new Promise((resolve) => setTimeout(resolve, 1500)); // the rest of its DP dump
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+            // Settings only Open Dimmer has ("x.y.z own"): a stock MCU's module answers 0 for them.
+            if (typeof mcuVersion === "string" && mcuVersion.endsWith(" own")) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff30]); // dimming_curve
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff31]); // dimming_curve
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff32]); // fade_on_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff33]); // fade_off_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff34]); // fade_off_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff35]); // hold_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff36]); // hold_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff37]); // fade_on_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff38]); // fade_off_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff39]); // fade_off_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff3a]); // hold_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff3b]); // hold_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            // Open Dimmer (any version): the module sends the MCU version (Basic 0xff12, e.g.
+            // after an update of the MCU alone) and, from 2.2.0, the health report to the
+            // Basic cluster's bindings (no reporting entry): bound to the coordinator. A stock
+            // MCU: nothing of it. From 2.2.0 its settings per channel are read once too.
+            const openDimmer = ownVersionNumbers(mcuVersion) !== undefined;
+            const openDimmer22 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), OPEN_DIMMER_2_2);
+            const openDimmer2114 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), "2.1.14");
+            if (openDimmer) {
+                try {
+                    await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    if (openDimmer22) await mcuEndpoint.read("genBasic", [0xff48]); // health report
+                } catch (error) {
+                    // not answered now; bound at the next configure, the report comes within 10 min
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5f]); // mcu_build
+                } catch (error) {
+                    // an older build without it, or not answered now; reported at the MCU's next start
+                }
+            } else if (mcuVersion !== undefined) {
+                // A module with the SWD master (the SW token, mcu_flasher.c) reports its status
+                // to the Basic cluster's bindings too: bound with the stock MCU as well, so that
+                // an install at a later power-up and the Open Dimmer version it brings reach
+                // Zigbee2MQTT without another configure. The status is read once: mcu_firmware
+                // tells an install that waits for a power cycle. (Not for a module that did not
+                // answer at all: offline.)
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff50]); // mcu_flasher_status
+                    if (result?.[0xff50] !== undefined) {
+                        await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    }
+                } catch (error) {
+                    // no SWD master (no SW token, an older build) or not answered now
+                }
+            }
+            if (mcuVersion !== undefined) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff59]); // factory_identity
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5d]); // nwk_command_security
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+            }
+
+
+
+            const dimmer1Dp = 1;
+            const dimmer1 = device.getEndpoint(dimmer1Dp);
+            await reporting.bind(dimmer1, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer1, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer1.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]]]) {
+                try {
+                    await dimmer1.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer1, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer1.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+            if (openDimmer2114) {
+                try {
+                    await dimmer1.read("genLevelCtrl", [0xff12]); // brightness_fade_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            if (openDimmer22) {
+                for (const [cluster, attrs] of [["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11, 0xff15, 0xff16]],
+                                                ["genLevelCtrl", ["startUpCurrentLevel", "options", 0xff11]],
+                                                ["lightingBallastCfg", [0xff10, 0xff11, 0xff12]],
+                                                ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                                ["genOnOffSwitchCfg", [0xff17, 0xff18, 0xff19]],
+                                                // (a read of its own: a build before it refuses it, not the ones above;
+                                                // both remote settings)
+                                                ["genLevelCtrl", [0xff13]]]) {
+                    try {
+                        await dimmer1.read(cluster, attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+            }
+            const dimmer2Dp = 2;
+            const dimmer2 = device.getEndpoint(dimmer2Dp);
+            await reporting.bind(dimmer2, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer2, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer2.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]]]) {
+                try {
+                    await dimmer2.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer2, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer2.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+            if (openDimmer2114) {
+                try {
+                    await dimmer2.read("genLevelCtrl", [0xff12]); // brightness_fade_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            if (openDimmer22) {
+                for (const [cluster, attrs] of [["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11, 0xff15, 0xff16]],
+                                                ["genLevelCtrl", ["startUpCurrentLevel", "options", 0xff11]],
+                                                ["lightingBallastCfg", [0xff10, 0xff11, 0xff12]],
+                                                ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                                ["genOnOffSwitchCfg", [0xff17, 0xff18, 0xff19]],
+                                                // (a read of its own: a build before it refuses it, not the ones above;
+                                                // both remote settings)
+                                                ["genLevelCtrl", [0xff13]]]) {
+                    try {
+                        await dimmer2.read(cluster, attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+            }
+        },
+        ota: true,
+    },
+    {
+        zigbeeModel: [
+            "TS0601-ZDMS16-2",
+        ],
+        model: "ZDMS16-2",
+        vendor: "Tuya-custom",
+        description: "Custom switch (https://github.com/romasku/tuya-zigbee-switch)",
+        extend: [
+            deviceEndpoints({ endpoints: {"l1": 1, "l2": 2, } }),
+            romasku.ownMcuOption(),
+            romasku.mcuVersionMeta(),
+            romasku.dimmerTransition(["l1", "l2"]),
+            light({ endpointNames: ["l1"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "l1"),
+            romasku.dimmerMaxLevel("max_level", "l1"),
+            romasku.dimmerOnLevel("on_level", "l1"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "l1",
+                attrId: 0xff30,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).",
+                minMcu: 2,
+            }),
+            romasku.dimmerPowerOnChannel("l1"),
+            romasku.dimmerSwitchType("switch_type", "l1"),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "l1",
+                attrId: 0xff32,
+                description: "Fade from dark to full when switched on (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "l1",
+                attrId: 0xff33,
+                description: "Fade from full to dark when switched off (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "l1",
+                attrId: 0xff34,
+                description: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "l1",
+                attrId: 0xff35,
+                description: "Wall switch hold over the whole range (Open Dimmer firmware)",
+                valueMin: 100,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "l1",
+                attrId: 0xff36,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.dimmerCountdown("l1"),
+            romasku.dimmerSwitchMode("l1"),
+            romasku.dimmerFastPress("l1"),
+            romasku.dimmerLongPressFromOff("l1"),
+            romasku.dimmerDoubleTapFull("l1"),
+            romasku.dimmerStartupLevel("l1"),
+            romasku.dimmerStartBoost("l1"),
+            romasku.dimmerLampCompensation("l1"),
+            romasku.dimmerCustomCurve("l1"),
+            romasku.dimmerExecuteIfOff("l1"),
+            romasku.dimmerOnLevelLocal("l1"),
+            romasku.dimmerBrightnessFadeTime("l1"),
+            romasku.dimmerRemoteHoldLocal("l1"),
+            romasku.dimmerRemoteDoubleTap("l1"),
+            romasku.dimmerBindSetting("bind_mode", "l1", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 3): auto = they follow the wall switch in the normal switch_mode (on, off, a hold) and its gestures drive them in detached; off = nothing; mirror = they only follow the wall switch; remote = only its gestures drive them (in the normal switch_mode the channel acts too). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("double_press_action", "l1", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What a double press sends to the bound lights when the gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("triple_press_action", "l1", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What a triple press sends to the bound lights when the gestures drive them (as double_press_action; default none). Open Dimmer firmware"),
+            ...romasku.dimmerFollow("l1", ["l1", "l2"]),
+            light({ endpointNames: ["l2"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "l2"),
+            romasku.dimmerMaxLevel("max_level", "l2"),
+            romasku.dimmerOnLevel("on_level", "l2"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "l2",
+                attrId: 0xff31,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).",
+                minMcu: 2,
+            }),
+            romasku.dimmerPowerOnChannel("l2"),
+            romasku.dimmerSwitchType("switch_type", "l2"),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "l2",
+                attrId: 0xff37,
+                description: "Fade from dark to full when switched on (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "l2",
+                attrId: 0xff38,
+                description: "Fade from full to dark when switched off (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "l2",
+                attrId: 0xff39,
+                description: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "l2",
+                attrId: 0xff3a,
+                description: "Wall switch hold over the whole range (Open Dimmer firmware)",
+                valueMin: 100,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "l2",
+                attrId: 0xff3b,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.dimmerCountdown("l2"),
+            romasku.dimmerSwitchMode("l2"),
+            romasku.dimmerFastPress("l2"),
+            romasku.dimmerLongPressFromOff("l2"),
+            romasku.dimmerDoubleTapFull("l2"),
+            romasku.dimmerStartupLevel("l2"),
+            romasku.dimmerStartBoost("l2"),
+            romasku.dimmerLampCompensation("l2"),
+            romasku.dimmerCustomCurve("l2"),
+            romasku.dimmerExecuteIfOff("l2"),
+            romasku.dimmerOnLevelLocal("l2"),
+            romasku.dimmerBrightnessFadeTime("l2"),
+            romasku.dimmerRemoteHoldLocal("l2"),
+            romasku.dimmerRemoteDoubleTap("l2"),
+            romasku.dimmerBindSetting("bind_mode", "l2", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 4): auto = they follow the wall switch in the normal switch_mode (on, off, a hold) and its gestures drive them in detached; off = nothing; mirror = they only follow the wall switch; remote = only its gestures drive them (in the normal switch_mode the channel acts too). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("double_press_action", "l2", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What a double press sends to the bound lights when the gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("triple_press_action", "l2", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What a triple press sends to the bound lights when the gestures drive them (as double_press_action; default none). Open Dimmer firmware"),
+            ...romasku.dimmerFollow("l2", ["l1", "l2"]),
+            romasku.dimmerGestures(["l1", "l2"]),
+            romasku.dimmerPowerOnPerChannel(["l1", "l2"]),
+            romasku.dimmerIdentify(["l1", "l2"]),
+            // Device: technical settings last, on the device itself (no endpoint: they are the
+            // module's, not a channel's; the attributes are endpoint 1's Basic cluster).
+            romasku.mcuVersion("mcu_version"),
+            romasku.mcuFirmware(),
+            romasku.mcuBuild(),
+            romasku.mcuHealth(),
+            romasku.mcuFlasher(),
+            romasku.factoryIdentity(),
+            romasku.nwkCommandSecurity(true),
+            romasku.multiPressResetCount("multi_press_reset_count"),
+            romasku.deviceConfig("device_config"),
+            romasku.deviceConfigExt("device_config_ext"),
+        ],
+        meta: { multiEndpoint: true },
+        onEvent: romasku.dimmerOnLevelRefresh([1, 2]),
+        configure: async (device, coordinatorEndpoint, logger) => {
+            // Right after the conversion from the stock firmware Zigbee2MQTT may still hold the
+            // stock firmware's endpoints (1 and 242): its interview after the OTA can run before
+            // the converted module is back, and answers from its database. Endpoint 2
+            // is then missing, and Zigbee2MQTT would keep the stock endpoints and clusters (the
+            // binds below would fail or miss the wall switch endpoints): interview it again first.
+            if (!device.getEndpoint(2)) {
+                await device.interview(true);
+            }
+            // Right after a module restart the module answers with defaults (0) until the MCU
+            // has sent its values; reading then would leave 0 on the page. Wait for a real MCU
+            // version (a few seconds, longer while the module updates the MCU), then read.
+            // A module that does not answer at all is offline: stop after two failed reads
+            // in a row, 2 s apart (a single failure, e.g. while routes re-form after a
+            // restart, only costs one more try).
+            const mcuEndpoint = device.getEndpoint(1);
+            let mcuVersion;
+            for (let attempt = 0, failures = 0; attempt < 15; attempt++) {
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff12]); // mcu_version
+                    mcuVersion = result?.[0xff12];
+                    failures = 0;
+                } catch (error) {
+                    mcuVersion = undefined; // not answered
+                    if (++failures >= 2) break;
+                }
+                if (realMcuVersion(mcuVersion)) {
+                    await new Promise((resolve) => setTimeout(resolve, 1500)); // the rest of its DP dump
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+            // Settings only Open Dimmer has ("x.y.z own"): a stock MCU's module answers 0 for them.
+            if (typeof mcuVersion === "string" && mcuVersion.endsWith(" own")) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff30]); // dimming_curve
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff31]); // dimming_curve
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff32]); // fade_on_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff33]); // fade_off_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff34]); // fade_off_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff35]); // hold_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff36]); // hold_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff37]); // fade_on_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff38]); // fade_off_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff39]); // fade_off_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff3a]); // hold_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff3b]); // hold_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            // Open Dimmer (any version): the module sends the MCU version (Basic 0xff12, e.g.
+            // after an update of the MCU alone) and, from 2.2.0, the health report to the
+            // Basic cluster's bindings (no reporting entry): bound to the coordinator. A stock
+            // MCU: nothing of it. From 2.2.0 its settings per channel are read once too.
+            const openDimmer = ownVersionNumbers(mcuVersion) !== undefined;
+            const openDimmer22 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), OPEN_DIMMER_2_2);
+            const openDimmer2114 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), "2.1.14");
+            if (openDimmer) {
+                try {
+                    await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    if (openDimmer22) await mcuEndpoint.read("genBasic", [0xff48]); // health report
+                } catch (error) {
+                    // not answered now; bound at the next configure, the report comes within 10 min
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5f]); // mcu_build
+                } catch (error) {
+                    // an older build without it, or not answered now; reported at the MCU's next start
+                }
+            } else if (mcuVersion !== undefined) {
+                // A module with the SWD master (the SW token, mcu_flasher.c) reports its status
+                // to the Basic cluster's bindings too: bound with the stock MCU as well, so that
+                // an install at a later power-up and the Open Dimmer version it brings reach
+                // Zigbee2MQTT without another configure. The status is read once: mcu_firmware
+                // tells an install that waits for a power cycle. (Not for a module that did not
+                // answer at all: offline.)
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff50]); // mcu_flasher_status
+                    if (result?.[0xff50] !== undefined) {
+                        await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    }
+                } catch (error) {
+                    // no SWD master (no SW token, an older build) or not answered now
+                }
+            }
+            if (mcuVersion !== undefined) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff59]); // factory_identity
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5d]); // nwk_command_security
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+            }
+
+
+
+            const dimmer1Dp = 1;
+            const dimmer1 = device.getEndpoint(dimmer1Dp);
+            await reporting.bind(dimmer1, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer1, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer1.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]]]) {
+                try {
+                    await dimmer1.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer1, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer1.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+            if (openDimmer2114) {
+                try {
+                    await dimmer1.read("genLevelCtrl", [0xff12]); // brightness_fade_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            if (openDimmer22) {
+                for (const [cluster, attrs] of [["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11, 0xff15, 0xff16]],
+                                                ["genLevelCtrl", ["startUpCurrentLevel", "options", 0xff11]],
+                                                ["lightingBallastCfg", [0xff10, 0xff11, 0xff12]],
+                                                ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                                ["genOnOffSwitchCfg", [0xff17, 0xff18, 0xff19]],
+                                                // (a read of its own: a build before it refuses it, not the ones above;
+                                                // both remote settings)
+                                                ["genLevelCtrl", [0xff13]]]) {
+                    try {
+                        await dimmer1.read(cluster, attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+            }
+            const dimmer2Dp = 2;
+            const dimmer2 = device.getEndpoint(dimmer2Dp);
+            await reporting.bind(dimmer2, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer2, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer2.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]]]) {
+                try {
+                    await dimmer2.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer2, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer2.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+            if (openDimmer2114) {
+                try {
+                    await dimmer2.read("genLevelCtrl", [0xff12]); // brightness_fade_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            if (openDimmer22) {
+                for (const [cluster, attrs] of [["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11, 0xff15, 0xff16]],
+                                                ["genLevelCtrl", ["startUpCurrentLevel", "options", 0xff11]],
+                                                ["lightingBallastCfg", [0xff10, 0xff11, 0xff12]],
+                                                ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                                ["genOnOffSwitchCfg", [0xff17, 0xff18, 0xff19]],
+                                                // (a read of its own: a build before it refuses it, not the ones above;
+                                                // both remote settings)
+                                                ["genLevelCtrl", [0xff13]]]) {
+                    try {
+                        await dimmer2.read(cluster, attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+            }
+        },
+        ota: true,
+    },
+    {
+        zigbeeModel: [
+            "TS0601-ZDMS16-2",
+        ],
+        model: "ZDMS16-2",
+        vendor: "Tuya-custom",
+        description: "Custom switch (https://github.com/romasku/tuya-zigbee-switch)",
+        extend: [
+            deviceEndpoints({ endpoints: {"l1": 1, "l2": 2, } }),
+            romasku.ownMcuOption(),
+            romasku.mcuVersionMeta(),
+            romasku.dimmerTransition(["l1", "l2"]),
+            light({ endpointNames: ["l1"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "l1"),
+            romasku.dimmerMaxLevel("max_level", "l1"),
+            romasku.dimmerOnLevel("on_level", "l1"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "l1",
+                attrId: 0xff30,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).",
+                minMcu: 2,
+            }),
+            romasku.dimmerPowerOnChannel("l1"),
+            romasku.dimmerSwitchType("switch_type", "l1"),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "l1",
+                attrId: 0xff32,
+                description: "Fade from dark to full when switched on (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "l1",
+                attrId: 0xff33,
+                description: "Fade from full to dark when switched off (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "l1",
+                attrId: 0xff34,
+                description: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "l1",
+                attrId: 0xff35,
+                description: "Wall switch hold over the whole range (Open Dimmer firmware)",
+                valueMin: 100,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "l1",
+                attrId: 0xff36,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.dimmerCountdown("l1"),
+            romasku.dimmerSwitchMode("l1"),
+            romasku.dimmerFastPress("l1"),
+            romasku.dimmerLongPressFromOff("l1"),
+            romasku.dimmerDoubleTapFull("l1"),
+            romasku.dimmerStartupLevel("l1"),
+            romasku.dimmerStartBoost("l1"),
+            romasku.dimmerLampCompensation("l1"),
+            romasku.dimmerCustomCurve("l1"),
+            romasku.dimmerExecuteIfOff("l1"),
+            romasku.dimmerOnLevelLocal("l1"),
+            romasku.dimmerBrightnessFadeTime("l1"),
+            romasku.dimmerRemoteHoldLocal("l1"),
+            romasku.dimmerRemoteDoubleTap("l1"),
+            romasku.dimmerBindSetting("bind_mode", "l1", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 3): auto = they follow the wall switch in the normal switch_mode (on, off, a hold) and its gestures drive them in detached; off = nothing; mirror = they only follow the wall switch; remote = only its gestures drive them (in the normal switch_mode the channel acts too). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("double_press_action", "l1", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What a double press sends to the bound lights when the gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("triple_press_action", "l1", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What a triple press sends to the bound lights when the gestures drive them (as double_press_action; default none). Open Dimmer firmware"),
+            ...romasku.dimmerFollow("l1", ["l1", "l2"]),
+            light({ endpointNames: ["l2"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "l2"),
+            romasku.dimmerMaxLevel("max_level", "l2"),
+            romasku.dimmerOnLevel("on_level", "l2"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "l2",
+                attrId: 0xff31,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).",
+                minMcu: 2,
+            }),
+            romasku.dimmerPowerOnChannel("l2"),
+            romasku.dimmerSwitchType("switch_type", "l2"),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "l2",
+                attrId: 0xff37,
+                description: "Fade from dark to full when switched on (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "l2",
+                attrId: 0xff38,
+                description: "Fade from full to dark when switched off (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "l2",
+                attrId: 0xff39,
+                description: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "l2",
+                attrId: 0xff3a,
+                description: "Wall switch hold over the whole range (Open Dimmer firmware)",
+                valueMin: 100,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "l2",
+                attrId: 0xff3b,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.dimmerCountdown("l2"),
+            romasku.dimmerSwitchMode("l2"),
+            romasku.dimmerFastPress("l2"),
+            romasku.dimmerLongPressFromOff("l2"),
+            romasku.dimmerDoubleTapFull("l2"),
+            romasku.dimmerStartupLevel("l2"),
+            romasku.dimmerStartBoost("l2"),
+            romasku.dimmerLampCompensation("l2"),
+            romasku.dimmerCustomCurve("l2"),
+            romasku.dimmerExecuteIfOff("l2"),
+            romasku.dimmerOnLevelLocal("l2"),
+            romasku.dimmerBrightnessFadeTime("l2"),
+            romasku.dimmerRemoteHoldLocal("l2"),
+            romasku.dimmerRemoteDoubleTap("l2"),
+            romasku.dimmerBindSetting("bind_mode", "l2", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 4): auto = they follow the wall switch in the normal switch_mode (on, off, a hold) and its gestures drive them in detached; off = nothing; mirror = they only follow the wall switch; remote = only its gestures drive them (in the normal switch_mode the channel acts too). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("double_press_action", "l2", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What a double press sends to the bound lights when the gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("triple_press_action", "l2", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What a triple press sends to the bound lights when the gestures drive them (as double_press_action; default none). Open Dimmer firmware"),
+            ...romasku.dimmerFollow("l2", ["l1", "l2"]),
+            romasku.dimmerGestures(["l1", "l2"]),
+            romasku.dimmerPowerOnPerChannel(["l1", "l2"]),
+            romasku.dimmerIdentify(["l1", "l2"]),
+            // Device: technical settings last, on the device itself (no endpoint: they are the
+            // module's, not a channel's; the attributes are endpoint 1's Basic cluster).
+            romasku.mcuVersion("mcu_version"),
+            romasku.mcuFirmware(),
+            romasku.mcuBuild(),
+            romasku.mcuHealth(),
+            romasku.mcuFlasher(),
+            romasku.factoryIdentity(),
+            romasku.nwkCommandSecurity(true),
+            romasku.multiPressResetCount("multi_press_reset_count"),
+            romasku.deviceConfig("device_config"),
+            romasku.deviceConfigExt("device_config_ext"),
+        ],
+        meta: { multiEndpoint: true },
+        onEvent: romasku.dimmerOnLevelRefresh([1, 2]),
+        configure: async (device, coordinatorEndpoint, logger) => {
+            // Right after the conversion from the stock firmware Zigbee2MQTT may still hold the
+            // stock firmware's endpoints (1 and 242): its interview after the OTA can run before
+            // the converted module is back, and answers from its database. Endpoint 2
+            // is then missing, and Zigbee2MQTT would keep the stock endpoints and clusters (the
+            // binds below would fail or miss the wall switch endpoints): interview it again first.
+            if (!device.getEndpoint(2)) {
+                await device.interview(true);
+            }
+            // Right after a module restart the module answers with defaults (0) until the MCU
+            // has sent its values; reading then would leave 0 on the page. Wait for a real MCU
+            // version (a few seconds, longer while the module updates the MCU), then read.
+            // A module that does not answer at all is offline: stop after two failed reads
+            // in a row, 2 s apart (a single failure, e.g. while routes re-form after a
+            // restart, only costs one more try).
+            const mcuEndpoint = device.getEndpoint(1);
+            let mcuVersion;
+            for (let attempt = 0, failures = 0; attempt < 15; attempt++) {
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff12]); // mcu_version
+                    mcuVersion = result?.[0xff12];
+                    failures = 0;
+                } catch (error) {
+                    mcuVersion = undefined; // not answered
+                    if (++failures >= 2) break;
+                }
+                if (realMcuVersion(mcuVersion)) {
+                    await new Promise((resolve) => setTimeout(resolve, 1500)); // the rest of its DP dump
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+            // Settings only Open Dimmer has ("x.y.z own"): a stock MCU's module answers 0 for them.
+            if (typeof mcuVersion === "string" && mcuVersion.endsWith(" own")) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff30]); // dimming_curve
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff31]); // dimming_curve
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff32]); // fade_on_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff33]); // fade_off_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff34]); // fade_off_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff35]); // hold_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff36]); // hold_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff37]); // fade_on_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff38]); // fade_off_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff39]); // fade_off_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff3a]); // hold_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff3b]); // hold_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            // Open Dimmer (any version): the module sends the MCU version (Basic 0xff12, e.g.
+            // after an update of the MCU alone) and, from 2.2.0, the health report to the
+            // Basic cluster's bindings (no reporting entry): bound to the coordinator. A stock
+            // MCU: nothing of it. From 2.2.0 its settings per channel are read once too.
+            const openDimmer = ownVersionNumbers(mcuVersion) !== undefined;
+            const openDimmer22 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), OPEN_DIMMER_2_2);
+            const openDimmer2114 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), "2.1.14");
+            if (openDimmer) {
+                try {
+                    await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    if (openDimmer22) await mcuEndpoint.read("genBasic", [0xff48]); // health report
+                } catch (error) {
+                    // not answered now; bound at the next configure, the report comes within 10 min
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5f]); // mcu_build
+                } catch (error) {
+                    // an older build without it, or not answered now; reported at the MCU's next start
+                }
+            } else if (mcuVersion !== undefined) {
+                // A module with the SWD master (the SW token, mcu_flasher.c) reports its status
+                // to the Basic cluster's bindings too: bound with the stock MCU as well, so that
+                // an install at a later power-up and the Open Dimmer version it brings reach
+                // Zigbee2MQTT without another configure. The status is read once: mcu_firmware
+                // tells an install that waits for a power cycle. (Not for a module that did not
+                // answer at all: offline.)
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff50]); // mcu_flasher_status
+                    if (result?.[0xff50] !== undefined) {
+                        await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    }
+                } catch (error) {
+                    // no SWD master (no SW token, an older build) or not answered now
+                }
+            }
+            if (mcuVersion !== undefined) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff59]); // factory_identity
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5d]); // nwk_command_security
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+            }
+
+
+
+            const dimmer1Dp = 1;
+            const dimmer1 = device.getEndpoint(dimmer1Dp);
+            await reporting.bind(dimmer1, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer1, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer1.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]]]) {
+                try {
+                    await dimmer1.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer1, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer1.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+            if (openDimmer2114) {
+                try {
+                    await dimmer1.read("genLevelCtrl", [0xff12]); // brightness_fade_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            if (openDimmer22) {
+                for (const [cluster, attrs] of [["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11, 0xff15, 0xff16]],
+                                                ["genLevelCtrl", ["startUpCurrentLevel", "options", 0xff11]],
+                                                ["lightingBallastCfg", [0xff10, 0xff11, 0xff12]],
+                                                ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                                ["genOnOffSwitchCfg", [0xff17, 0xff18, 0xff19]],
+                                                // (a read of its own: a build before it refuses it, not the ones above;
+                                                // both remote settings)
+                                                ["genLevelCtrl", [0xff13]]]) {
+                    try {
+                        await dimmer1.read(cluster, attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+            }
+            const dimmer2Dp = 2;
+            const dimmer2 = device.getEndpoint(dimmer2Dp);
+            await reporting.bind(dimmer2, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer2, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer2.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]]]) {
+                try {
+                    await dimmer2.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer2, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer2.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+            if (openDimmer2114) {
+                try {
+                    await dimmer2.read("genLevelCtrl", [0xff12]); // brightness_fade_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            if (openDimmer22) {
+                for (const [cluster, attrs] of [["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11, 0xff15, 0xff16]],
+                                                ["genLevelCtrl", ["startUpCurrentLevel", "options", 0xff11]],
+                                                ["lightingBallastCfg", [0xff10, 0xff11, 0xff12]],
+                                                ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                                ["genOnOffSwitchCfg", [0xff17, 0xff18, 0xff19]],
+                                                // (a read of its own: a build before it refuses it, not the ones above;
+                                                // both remote settings)
+                                                ["genLevelCtrl", [0xff13]]]) {
+                    try {
+                        await dimmer2.read(cluster, attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+            }
+        },
+        ota: true,
+    },
+    {
+        zigbeeModel: [
+            "TS0601-ZDMS16-2",
+        ],
+        model: "ZDMS16-2",
+        vendor: "Tuya-custom",
+        description: "Custom switch (https://github.com/romasku/tuya-zigbee-switch)",
+        extend: [
+            deviceEndpoints({ endpoints: {"l1": 1, "l2": 2, } }),
+            romasku.ownMcuOption(),
+            romasku.mcuVersionMeta(),
+            romasku.dimmerTransition(["l1", "l2"]),
+            light({ endpointNames: ["l1"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "l1"),
+            romasku.dimmerMaxLevel("max_level", "l1"),
+            romasku.dimmerOnLevel("on_level", "l1"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "l1",
+                attrId: 0xff30,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).",
+                minMcu: 2,
+            }),
+            romasku.dimmerPowerOnChannel("l1"),
+            romasku.dimmerSwitchType("switch_type", "l1"),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "l1",
+                attrId: 0xff32,
+                description: "Fade from dark to full when switched on (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "l1",
+                attrId: 0xff33,
+                description: "Fade from full to dark when switched off (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "l1",
+                attrId: 0xff34,
+                description: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "l1",
+                attrId: 0xff35,
+                description: "Wall switch hold over the whole range (Open Dimmer firmware)",
+                valueMin: 100,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "l1",
+                attrId: 0xff36,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.dimmerCountdown("l1"),
+            romasku.dimmerSwitchMode("l1"),
+            romasku.dimmerFastPress("l1"),
+            romasku.dimmerLongPressFromOff("l1"),
+            romasku.dimmerDoubleTapFull("l1"),
+            romasku.dimmerStartupLevel("l1"),
+            romasku.dimmerStartBoost("l1"),
+            romasku.dimmerLampCompensation("l1"),
+            romasku.dimmerCustomCurve("l1"),
+            romasku.dimmerExecuteIfOff("l1"),
+            romasku.dimmerOnLevelLocal("l1"),
+            romasku.dimmerBrightnessFadeTime("l1"),
+            romasku.dimmerRemoteHoldLocal("l1"),
+            romasku.dimmerRemoteDoubleTap("l1"),
+            romasku.dimmerBindSetting("bind_mode", "l1", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 3): auto = they follow the wall switch in the normal switch_mode (on, off, a hold) and its gestures drive them in detached; off = nothing; mirror = they only follow the wall switch; remote = only its gestures drive them (in the normal switch_mode the channel acts too). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("double_press_action", "l1", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What a double press sends to the bound lights when the gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("triple_press_action", "l1", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What a triple press sends to the bound lights when the gestures drive them (as double_press_action; default none). Open Dimmer firmware"),
+            ...romasku.dimmerFollow("l1", ["l1", "l2"]),
+            light({ endpointNames: ["l2"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "l2"),
+            romasku.dimmerMaxLevel("max_level", "l2"),
+            romasku.dimmerOnLevel("on_level", "l2"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "l2",
+                attrId: 0xff31,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (Open Dimmer firmware). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: a table measured for the lamp (custom_curve; Open Dimmer 2.2.8, led_soft until the table is set).",
+                minMcu: 2,
+            }),
+            romasku.dimmerPowerOnChannel("l2"),
+            romasku.dimmerSwitchType("switch_type", "l2"),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "l2",
+                attrId: 0xff37,
+                description: "Fade from dark to full when switched on (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "l2",
+                attrId: 0xff38,
+                description: "Fade from full to dark when switched off (Open Dimmer firmware)",
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "l2",
+                attrId: 0xff39,
+                description: "Switching off: the fade slows down to an even end in this lowest part of the range from the minimum to the maximum (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "l2",
+                attrId: 0xff3a,
+                description: "Wall switch hold over the whole range (Open Dimmer firmware)",
+                valueMin: 100,
+                valueMax: 10000,
+                unit: "s",
+                minMcu: 2,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "l2",
+                attrId: 0xff3b,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from the minimum to the maximum, to pick a very dim level (Open Dimmer firmware; before 2.2.8: of the whole scale)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 2,
+            }),
+            romasku.dimmerCountdown("l2"),
+            romasku.dimmerSwitchMode("l2"),
+            romasku.dimmerFastPress("l2"),
+            romasku.dimmerLongPressFromOff("l2"),
+            romasku.dimmerDoubleTapFull("l2"),
+            romasku.dimmerStartupLevel("l2"),
+            romasku.dimmerStartBoost("l2"),
+            romasku.dimmerLampCompensation("l2"),
+            romasku.dimmerCustomCurve("l2"),
+            romasku.dimmerExecuteIfOff("l2"),
+            romasku.dimmerOnLevelLocal("l2"),
+            romasku.dimmerBrightnessFadeTime("l2"),
+            romasku.dimmerRemoteHoldLocal("l2"),
+            romasku.dimmerRemoteDoubleTap("l2"),
+            romasku.dimmerBindSetting("bind_mode", "l2", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 4): auto = they follow the wall switch in the normal switch_mode (on, off, a hold) and its gestures drive them in detached; off = nothing; mirror = they only follow the wall switch; remote = only its gestures drive them (in the normal switch_mode the channel acts too). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("double_press_action", "l2", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What a double press sends to the bound lights when the gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). Open Dimmer firmware"),
+            romasku.dimmerBindSetting("triple_press_action", "l2", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What a triple press sends to the bound lights when the gestures drive them (as double_press_action; default none). Open Dimmer firmware"),
+            ...romasku.dimmerFollow("l2", ["l1", "l2"]),
+            romasku.dimmerGestures(["l1", "l2"]),
+            romasku.dimmerPowerOnPerChannel(["l1", "l2"]),
+            romasku.dimmerIdentify(["l1", "l2"]),
+            // Device: technical settings last, on the device itself (no endpoint: they are the
+            // module's, not a channel's; the attributes are endpoint 1's Basic cluster).
+            romasku.mcuVersion("mcu_version"),
+            romasku.mcuFirmware(),
+            romasku.mcuBuild(),
+            romasku.mcuHealth(),
+            romasku.mcuFlasher(),
+            romasku.factoryIdentity(),
+            romasku.nwkCommandSecurity(true),
+            romasku.multiPressResetCount("multi_press_reset_count"),
+            romasku.deviceConfig("device_config"),
+            romasku.deviceConfigExt("device_config_ext"),
+        ],
+        meta: { multiEndpoint: true },
+        onEvent: romasku.dimmerOnLevelRefresh([1, 2]),
+        configure: async (device, coordinatorEndpoint, logger) => {
+            // Right after the conversion from the stock firmware Zigbee2MQTT may still hold the
+            // stock firmware's endpoints (1 and 242): its interview after the OTA can run before
+            // the converted module is back, and answers from its database. Endpoint 2
+            // is then missing, and Zigbee2MQTT would keep the stock endpoints and clusters (the
+            // binds below would fail or miss the wall switch endpoints): interview it again first.
+            if (!device.getEndpoint(2)) {
+                await device.interview(true);
+            }
+            // Right after a module restart the module answers with defaults (0) until the MCU
+            // has sent its values; reading then would leave 0 on the page. Wait for a real MCU
+            // version (a few seconds, longer while the module updates the MCU), then read.
+            // A module that does not answer at all is offline: stop after two failed reads
+            // in a row, 2 s apart (a single failure, e.g. while routes re-form after a
+            // restart, only costs one more try).
+            const mcuEndpoint = device.getEndpoint(1);
+            let mcuVersion;
+            for (let attempt = 0, failures = 0; attempt < 15; attempt++) {
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff12]); // mcu_version
+                    mcuVersion = result?.[0xff12];
+                    failures = 0;
+                } catch (error) {
+                    mcuVersion = undefined; // not answered
+                    if (++failures >= 2) break;
+                }
+                if (realMcuVersion(mcuVersion)) {
+                    await new Promise((resolve) => setTimeout(resolve, 1500)); // the rest of its DP dump
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+            // Settings only Open Dimmer has ("x.y.z own"): a stock MCU's module answers 0 for them.
+            if (typeof mcuVersion === "string" && mcuVersion.endsWith(" own")) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff30]); // dimming_curve
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff31]); // dimming_curve
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff32]); // fade_on_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff33]); // fade_off_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff34]); // fade_off_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff35]); // hold_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff36]); // hold_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff37]); // fade_on_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff38]); // fade_off_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff39]); // fade_off_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff3a]); // hold_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff3b]); // hold_slow_zone
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            // Open Dimmer (any version): the module sends the MCU version (Basic 0xff12, e.g.
+            // after an update of the MCU alone) and, from 2.2.0, the health report to the
+            // Basic cluster's bindings (no reporting entry): bound to the coordinator. A stock
+            // MCU: nothing of it. From 2.2.0 its settings per channel are read once too.
+            const openDimmer = ownVersionNumbers(mcuVersion) !== undefined;
+            const openDimmer22 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), OPEN_DIMMER_2_2);
+            const openDimmer2114 = ownVersionAtLeast(ownVersionNumbers(mcuVersion), "2.1.14");
+            if (openDimmer) {
+                try {
+                    await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    if (openDimmer22) await mcuEndpoint.read("genBasic", [0xff48]); // health report
+                } catch (error) {
+                    // not answered now; bound at the next configure, the report comes within 10 min
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5f]); // mcu_build
+                } catch (error) {
+                    // an older build without it, or not answered now; reported at the MCU's next start
+                }
+            } else if (mcuVersion !== undefined) {
+                // A module with the SWD master (the SW token, mcu_flasher.c) reports its status
+                // to the Basic cluster's bindings too: bound with the stock MCU as well, so that
+                // an install at a later power-up and the Open Dimmer version it brings reach
+                // Zigbee2MQTT without another configure. The status is read once: mcu_firmware
+                // tells an install that waits for a power cycle. (Not for a module that did not
+                // answer at all: offline.)
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff50]); // mcu_flasher_status
+                    if (result?.[0xff50] !== undefined) {
+                        await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                    }
+                } catch (error) {
+                    // no SWD master (no SW token, an older build) or not answered now
+                }
+            }
+            if (mcuVersion !== undefined) {
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff59]); // factory_identity
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5d]); // nwk_command_security
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+            }
+
+
+
+            const dimmer1Dp = 1;
+            const dimmer1 = device.getEndpoint(dimmer1Dp);
+            await reporting.bind(dimmer1, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer1, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer1.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]]]) {
+                try {
+                    await dimmer1.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer1, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer1.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+            if (openDimmer2114) {
+                try {
+                    await dimmer1.read("genLevelCtrl", [0xff12]); // brightness_fade_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            if (openDimmer22) {
+                for (const [cluster, attrs] of [["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11, 0xff15, 0xff16]],
+                                                ["genLevelCtrl", ["startUpCurrentLevel", "options", 0xff11]],
+                                                ["lightingBallastCfg", [0xff10, 0xff11, 0xff12]],
+                                                ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                                ["genOnOffSwitchCfg", [0xff17, 0xff18, 0xff19]],
+                                                // (a read of its own: a build before it refuses it, not the ones above;
+                                                // both remote settings)
+                                                ["genLevelCtrl", [0xff13]]]) {
+                    try {
+                        await dimmer1.read(cluster, attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+            }
+            const dimmer2Dp = 2;
+            const dimmer2 = device.getEndpoint(dimmer2Dp);
+            await reporting.bind(dimmer2, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer2, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer2.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]]]) {
+                try {
+                    await dimmer2.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer2, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer2.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+            if (openDimmer2114) {
+                try {
+                    await dimmer2.read("genLevelCtrl", [0xff12]); // brightness_fade_time
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            if (openDimmer22) {
+                for (const [cluster, attrs] of [["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11, 0xff15, 0xff16]],
+                                                ["genLevelCtrl", ["startUpCurrentLevel", "options", 0xff11]],
+                                                ["lightingBallastCfg", [0xff10, 0xff11, 0xff12]],
+                                                ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                                ["genOnOffSwitchCfg", [0xff17, 0xff18, 0xff19]],
+                                                // (a read of its own: a build before it refuses it, not the ones above;
+                                                // both remote settings)
+                                                ["genLevelCtrl", [0xff13]]]) {
+                    try {
+                        await dimmer2.read(cluster, attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+            }
+        },
+        ota: true,
+    },
+    {
+        zigbeeModel: [
+            "TS110E-ZH-Z06",
+        ],
+        model: "TS110E_2gang_2",
+        vendor: "Tuya-custom",
+        description: "Custom dimmer (https://github.com/romasku/tuya-zigbee-switch)",
+        extend: [
+            deviceEndpoints({ endpoints: {"l1": 1, "l2": 2, } }),
+            romasku.dimmerTransition(["l1", "l2"], true),
+            light({ endpointNames: ["l1"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "l1", true),
+            romasku.dimmerMaxLevel("max_level", "l1", true),
+            romasku.dimmerOnLevel("on_level", "l1"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "l1",
+                attrId: 0xff38,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (as Open Dimmer\u0027s; the dimming MCU is taken as linear in the conduction time). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: the table custom_curve (led_soft until it is set).",
+                minMcu: 0,
+            }),
+            romasku.dimmerPowerOnChannel("l1", true),
+            romasku.dimmerSwitchType("switch_type", "l1"),
+            romasku.hkCustomCurve("l1", 65338),
+            romasku.ownMcuNumeric({
+                name: "mcu_ramp",
+                endpointName: "l1",
+                attrId: 0xff30,
+                description: "The factory dimming MCU\u0027s own ramp (bytes 7-8 of its frame; factory 1500), for the changes made at once (a fade time of 0) and any change while that ramp still runs (only the MCU knows where the lamp is on it; a hold waits for its end); this module\u0027s fades send their steps with none. 0: none; 1500 takes about 1.5 s from bright to dark (seen by eye; on, the lamp\u0027s first part stays dark); 15000 looked the same, so the MCU may cap it or take any value above 0 as one ramp",
+                valueMin: 0,
+                valueMax: 65535,
+                unit: undefined,
+                minMcu: 0,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "l1",
+                attrId: 0xff32,
+                description: "Fade from dark to full when switched on (this module\u0027s own, as Open Dimmer\u0027s fade on; from dark it starts at the minimum). 0: at once, with the dimming MCU\u0027s own ramp (mcu_ramp)",
+                valueMin: 0,
+                valueMax: 60000,
+                unit: "s",
+                minMcu: 0,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "l1",
+                attrId: 0xff34,
+                description: "Fade from full to dark when switched off (this module\u0027s own, as Open Dimmer\u0027s fade off: slower in fade_off_slow_zone, then 80 ms at the minimum, dark below it). 0: at once, with the dimming MCU\u0027s own ramp (mcu_ramp)",
+                valueMin: 0,
+                valueMax: 60000,
+                unit: "s",
+                minMcu: 0,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "l1",
+                attrId: 0xff36,
+                description: "Wall switch hold over the whole range from the minimum to the maximum (slower in hold_slow_zone; from off after 0.7 s at the minimum)",
+                valueMin: 100,
+                valueMax: 60000,
+                unit: "s",
+                minMcu: 0,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.dimmerCountdown("l1", true),
+            romasku.dimmerSwitchMode("l1", true),
+            romasku.dimmerFastPress("l1", true),
+            romasku.dimmerStartupLevel("l1", true),
+            romasku.dimmerStartBoost("l1", true),
+            romasku.dimmerStartBoostLevel("l1"),
+            romasku.dimmerStartBoostFade("l1"),
+            romasku.dimmerLongPressFromOff("l1", true),
+            romasku.dimmerDoubleTapFull("l1", true),
+            romasku.dimmerLampCompensation("l1", true),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "l1",
+                attrId: 0xff3c,
+                description: "Switching off: the fade slows down to an even end (1 step in 10 ms at the minimum) in this lowest part of the range from min_level to max_level, then stays 80 ms at the minimum before dark (default 15; 0: linear down to the minimum)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 0,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "l1",
+                attrId: 0xff3e,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from min_level to max_level (to half a step in 10 ms at the minimum), to pick a very dim level; going down, and rising from off (default 25; 0: the hold's rate all the way)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 0,
+            }),
+            romasku.dimmerExecuteIfOff("l1", true),
+            romasku.dimmerOnLevelLocal("l1", true),
+            romasku.dimmerBrightnessFadeTime("l1", true),
+            romasku.dimmerRemoteHoldLocal("l1", true),
+            romasku.dimmerRemoteDoubleTap("l1", true),
+            romasku.dimmerBindSetting("bind_mode", "l1", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 3): auto (default) = mirror in the normal switch_mode, remote in detached; off = nothing; mirror = they follow the wall switch (on, off, a momentary switch's hold) and the module button; remote = only the wall switch's gestures drive them (single and press: toggle, hold: move, its release: stop, double / triple: their actions), in the normal switch_mode while the channel acts as before", true),
+            romasku.dimmerBindSetting("double_press_action", "l1", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What two short presses of a momentary wall switch send to the bound lights when its gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). In the normal switch_mode the channel itself acts on the presses too (two quick taps: max_level, or a toggle each with double_tap_full off)", true),
+            romasku.dimmerBindSetting("triple_press_action", "l1", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What three short presses of a momentary wall switch send to the bound lights when its gestures drive them (as double_press_action; default none)", true),
+            ...romasku.dimmerFollow("l1", ["l1", "l2"], true),
+            light({ endpointNames: ["l2"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "l2", true),
+            romasku.dimmerMaxLevel("max_level", "l2", true),
+            romasku.dimmerOnLevel("on_level", "l2"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "l2",
+                attrId: 0xff39,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (as Open Dimmer\u0027s; the dimming MCU is taken as linear in the conduction time). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: the table custom_curve (led_soft until it is set).",
+                minMcu: 0,
+            }),
+            romasku.dimmerPowerOnChannel("l2", true),
+            romasku.dimmerSwitchType("switch_type", "l2"),
+            romasku.hkCustomCurve("l2", 65339),
+            romasku.ownMcuNumeric({
+                name: "mcu_ramp",
+                endpointName: "l2",
+                attrId: 0xff31,
+                description: "The factory dimming MCU\u0027s own ramp (bytes 7-8 of its frame; factory 1500), for the changes made at once (a fade time of 0) and any change while that ramp still runs (only the MCU knows where the lamp is on it; a hold waits for its end); this module\u0027s fades send their steps with none. 0: none; 1500 takes about 1.5 s from bright to dark (seen by eye; on, the lamp\u0027s first part stays dark); 15000 looked the same, so the MCU may cap it or take any value above 0 as one ramp",
+                valueMin: 0,
+                valueMax: 65535,
+                unit: undefined,
+                minMcu: 0,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "l2",
+                attrId: 0xff33,
+                description: "Fade from dark to full when switched on (this module\u0027s own, as Open Dimmer\u0027s fade on; from dark it starts at the minimum). 0: at once, with the dimming MCU\u0027s own ramp (mcu_ramp)",
+                valueMin: 0,
+                valueMax: 60000,
+                unit: "s",
+                minMcu: 0,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "l2",
+                attrId: 0xff35,
+                description: "Fade from full to dark when switched off (this module\u0027s own, as Open Dimmer\u0027s fade off: slower in fade_off_slow_zone, then 80 ms at the minimum, dark below it). 0: at once, with the dimming MCU\u0027s own ramp (mcu_ramp)",
+                valueMin: 0,
+                valueMax: 60000,
+                unit: "s",
+                minMcu: 0,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "l2",
+                attrId: 0xff37,
+                description: "Wall switch hold over the whole range from the minimum to the maximum (slower in hold_slow_zone; from off after 0.7 s at the minimum)",
+                valueMin: 100,
+                valueMax: 60000,
+                unit: "s",
+                minMcu: 0,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.dimmerCountdown("l2", true),
+            romasku.dimmerSwitchMode("l2", true),
+            romasku.dimmerFastPress("l2", true),
+            romasku.dimmerStartupLevel("l2", true),
+            romasku.dimmerStartBoost("l2", true),
+            romasku.dimmerStartBoostLevel("l2"),
+            romasku.dimmerStartBoostFade("l2"),
+            romasku.dimmerLongPressFromOff("l2", true),
+            romasku.dimmerDoubleTapFull("l2", true),
+            romasku.dimmerLampCompensation("l2", true),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "l2",
+                attrId: 0xff3d,
+                description: "Switching off: the fade slows down to an even end (1 step in 10 ms at the minimum) in this lowest part of the range from min_level to max_level, then stays 80 ms at the minimum before dark (default 15; 0: linear down to the minimum)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 0,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "l2",
+                attrId: 0xff3f,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from min_level to max_level (to half a step in 10 ms at the minimum), to pick a very dim level; going down, and rising from off (default 25; 0: the hold's rate all the way)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 0,
+            }),
+            romasku.dimmerExecuteIfOff("l2", true),
+            romasku.dimmerOnLevelLocal("l2", true),
+            romasku.dimmerBrightnessFadeTime("l2", true),
+            romasku.dimmerRemoteHoldLocal("l2", true),
+            romasku.dimmerRemoteDoubleTap("l2", true),
+            romasku.dimmerBindSetting("bind_mode", "l2", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 4): auto (default) = mirror in the normal switch_mode, remote in detached; off = nothing; mirror = they follow the wall switch (on, off, a momentary switch's hold) and the module button; remote = only the wall switch's gestures drive them (single and press: toggle, hold: move, its release: stop, double / triple: their actions), in the normal switch_mode while the channel acts as before", true),
+            romasku.dimmerBindSetting("double_press_action", "l2", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What two short presses of a momentary wall switch send to the bound lights when its gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). In the normal switch_mode the channel itself acts on the presses too (two quick taps: max_level, or a toggle each with double_tap_full off)", true),
+            romasku.dimmerBindSetting("triple_press_action", "l2", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What three short presses of a momentary wall switch send to the bound lights when its gestures drive them (as double_press_action; default none)", true),
+            ...romasku.dimmerFollow("l2", ["l1", "l2"], true),
+            romasku.dimmerGestures(["l1", "l2"], true),
+            romasku.dimmerPowerOnPerChannel(["l1", "l2"], true),
+            romasku.dimmerIdentify(["l1", "l2"], true),
+            // Device: technical settings last, on the device itself (no endpoint: they are the
+            // module's, not a channel's; the attributes are endpoint 1's Basic cluster).
+            romasku.mcuVersion("mcu_version", undefined, true),
+            romasku.factoryIdentity(true),
+            romasku.nwkCommandSecurity(true),
+            romasku.multiPressResetCount("multi_press_reset_count", undefined, true),
+            romasku.deviceConfig("device_config", undefined, true),
+            romasku.deviceConfigExt("device_config_ext"),
+        ],
+        meta: { multiEndpoint: true },
+        onEvent: romasku.dimmerOnLevelRefresh([1, 2]),
+        configure: async (device, coordinatorEndpoint, logger) => {
+            // Right after the conversion from the stock firmware Zigbee2MQTT may still hold the
+            // stock firmware's endpoints (1, 2 and 242, the same clusters on 1 and 2 but no wall
+            // switch endpoints): its interview after the OTA can run before the converted module
+            // is back, and answers from its database. The wall switches' Bind source endpoints
+            // (up to 4) and the new clusters would then stay unknown: interview it
+            // again first. Not answered now: configure goes on (endpoints 1 and 2 are there).
+            if (!device.getEndpoint(4)) {
+                try {
+                    await device.interview(true);
+                } catch (error) {
+                    // not answered now: the next configure tries again
+                }
+            }
+            // Right after a module restart the module answers with defaults (0) until the MCU
+            // has sent its values; reading then would leave 0 on the page. Wait for a real MCU
+            // version (a few seconds, longer while the module updates the MCU), then read.
+            // A module that does not answer at all is offline: stop after two failed reads
+            // in a row, 2 s apart (a single failure, e.g. while routes re-form after a
+            // restart, only costs one more try).
+            const mcuEndpoint = device.getEndpoint(1);
+            let mcuVersion;
+            for (let attempt = 0, failures = 0; attempt < 15; attempt++) {
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff12]); // mcu_version
+                    mcuVersion = result?.[0xff12];
+                    failures = 0;
+                } catch (error) {
+                    mcuVersion = undefined; // not answered
+                    if (++failures >= 2) break;
+                }
+                if (realMcuVersion(mcuVersion)) {
+                    await new Promise((resolve) => setTimeout(resolve, 1500)); // the rest of its DP dump
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+            // The virtual MCU's settings (its dp attributes, per channel), the custom curves (one
+            // each: 34-byte octet strings) and the slow zones, read once so none stays unknown
+            // (nothing reports them); not from a module that did not answer (offline).
+            if (realMcuVersion(mcuVersion)) {
+                for (const attrs of [[0xff30, 0xff32, 0xff34, 0xff36, 0xff38], [0xff31, 0xff33, 0xff35, 0xff37, 0xff39], [0xff3a], [0xff3b], [0xff3c, 0xff3d, 0xff3e, 0xff3f]]) {
+                    try {
+                        await mcuEndpoint.read("genBasic", attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff59]); // factory_identity
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5d]); // nwk_command_security
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                // The module reports nwk_command_security to the Basic cluster's bindings when
+                // the coordinator stops answering joins through it (tc_link_key_stale) and when
+                // it answers again: bound to the coordinator (otherwise only a refresh shows it).
+                try {
+                    await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                } catch (error) {
+                    // not answered now; bound at the next configure
+                }
+            }
+
+
+
+            const dimmer1Dp = 1;
+            const dimmer1 = device.getEndpoint(dimmer1Dp);
+            await reporting.bind(dimmer1, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer1, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer1.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]],
+                                            ["genLevelCtrl", ["options", 0xff11, 0xff12]],
+                                            ["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11]],
+                                            ["genLevelCtrl", ["startUpCurrentLevel"]], ["lightingBallastCfg", [0xff10, 0xff11]],
+                                            // (a read of their own: a build before them refuses it, not the one above)
+                                            ["lightingBallastCfg", [0xff13, 0xff14]],
+                                            // (as that: both remote settings, builds from 1.2.0)
+                                            ["genLevelCtrl", [0xff13]],
+                                            ["genOnOffSwitchCfg", [0xff15, 0xff16]],
+                                            ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                            ["genOnOffSwitchCfg", [0xff17, 0xff18, 0xff19]]]) {
+                try {
+                    await dimmer1.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer1, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer1.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+            const dimmer2Dp = 2;
+            const dimmer2 = device.getEndpoint(dimmer2Dp);
+            await reporting.bind(dimmer2, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer2, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer2.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]],
+                                            ["genLevelCtrl", ["options", 0xff11, 0xff12]],
+                                            ["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11]],
+                                            ["genLevelCtrl", ["startUpCurrentLevel"]], ["lightingBallastCfg", [0xff10, 0xff11]],
+                                            // (a read of their own: a build before them refuses it, not the one above)
+                                            ["lightingBallastCfg", [0xff13, 0xff14]],
+                                            // (as that: both remote settings, builds from 1.2.0)
+                                            ["genLevelCtrl", [0xff13]],
+                                            ["genOnOffSwitchCfg", [0xff15, 0xff16]],
+                                            ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                            ["genOnOffSwitchCfg", [0xff17, 0xff18, 0xff19]]]) {
+                try {
+                    await dimmer2.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer2, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer2.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+        },
+        ota: true,
+    },
+    {
+        zigbeeModel: [
+            "TS110E-HK-1CH",
+        ],
+        model: "TS110E_1gang_2",
+        vendor: "Tuya-custom",
+        description: "Custom dimmer (https://github.com/romasku/tuya-zigbee-switch)",
+        extend: [
+            deviceEndpoints({ endpoints: {"dimmer": 1, } }),
+            romasku.dimmerTransition(["dimmer"], true),
+            light({ endpointNames: ["dimmer"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "dimmer", true),
+            romasku.dimmerMaxLevel("max_level", "dimmer", true),
+            romasku.dimmerOnLevel("on_level", "dimmer"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "dimmer",
+                attrId: 0xff38,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (as Open Dimmer\u0027s; the dimming MCU is taken as linear in the conduction time). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: the table custom_curve (led_soft until it is set).",
+                minMcu: 0,
+            }),
+            romasku.dimmerPowerOnChannel("dimmer", true),
+            romasku.dimmerSwitchType("switch_type", "dimmer"),
+            romasku.hkCustomCurve("dimmer", 65338),
+            romasku.ownMcuNumeric({
+                name: "mcu_ramp",
+                endpointName: "dimmer",
+                attrId: 0xff30,
+                description: "The factory dimming MCU\u0027s own ramp (bytes 7-8 of its frame; factory 1500), for the changes made at once (a fade time of 0) and any change while that ramp still runs (only the MCU knows where the lamp is on it; a hold waits for its end); this module\u0027s fades send their steps with none. 0: none; 1500 takes about 1.5 s from bright to dark (seen by eye; on, the lamp\u0027s first part stays dark); 15000 looked the same, so the MCU may cap it or take any value above 0 as one ramp",
+                valueMin: 0,
+                valueMax: 65535,
+                unit: undefined,
+                minMcu: 0,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "dimmer",
+                attrId: 0xff32,
+                description: "Fade from dark to full when switched on (this module\u0027s own, as Open Dimmer\u0027s fade on; from dark it starts at the minimum). 0: at once, with the dimming MCU\u0027s own ramp (mcu_ramp)",
+                valueMin: 0,
+                valueMax: 60000,
+                unit: "s",
+                minMcu: 0,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "dimmer",
+                attrId: 0xff34,
+                description: "Fade from full to dark when switched off (this module\u0027s own, as Open Dimmer\u0027s fade off: slower in fade_off_slow_zone, then 80 ms at the minimum, dark below it). 0: at once, with the dimming MCU\u0027s own ramp (mcu_ramp)",
+                valueMin: 0,
+                valueMax: 60000,
+                unit: "s",
+                minMcu: 0,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "dimmer",
+                attrId: 0xff36,
+                description: "Wall switch hold over the whole range from the minimum to the maximum (slower in hold_slow_zone; from off after 0.7 s at the minimum)",
+                valueMin: 100,
+                valueMax: 60000,
+                unit: "s",
+                minMcu: 0,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.dimmerCountdown("dimmer", true),
+            romasku.dimmerSwitchMode("dimmer", true),
+            romasku.dimmerFastPress("dimmer", true),
+            romasku.dimmerStartupLevel("dimmer", true),
+            romasku.dimmerStartBoost("dimmer", true),
+            romasku.dimmerStartBoostLevel("dimmer"),
+            romasku.dimmerStartBoostFade("dimmer"),
+            romasku.dimmerLongPressFromOff("dimmer", true),
+            romasku.dimmerDoubleTapFull("dimmer", true),
+            romasku.dimmerLampCompensation("dimmer", true),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "dimmer",
+                attrId: 0xff3c,
+                description: "Switching off: the fade slows down to an even end (1 step in 10 ms at the minimum) in this lowest part of the range from min_level to max_level, then stays 80 ms at the minimum before dark (default 15; 0: linear down to the minimum)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 0,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "dimmer",
+                attrId: 0xff3e,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from min_level to max_level (to half a step in 10 ms at the minimum), to pick a very dim level; going down, and rising from off (default 25; 0: the hold's rate all the way)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 0,
+            }),
+            romasku.dimmerExecuteIfOff("dimmer", true),
+            romasku.dimmerOnLevelLocal("dimmer", true),
+            romasku.dimmerBrightnessFadeTime("dimmer", true),
+            romasku.dimmerRemoteHoldLocal("dimmer", true),
+            romasku.dimmerRemoteDoubleTap("dimmer", true),
+            romasku.dimmerBindSetting("bind_mode", "dimmer", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 2): auto (default) = mirror in the normal switch_mode, remote in detached; off = nothing; mirror = they follow the wall switch (on, off, a momentary switch's hold) and the module button; remote = only the wall switch's gestures drive them (single and press: toggle, hold: move, its release: stop, double / triple: their actions), in the normal switch_mode while the channel acts as before", true),
+            romasku.dimmerBindSetting("double_press_action", "dimmer", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What two short presses of a momentary wall switch send to the bound lights when its gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). In the normal switch_mode the channel itself acts on the presses too (two quick taps: max_level, or a toggle each with double_tap_full off)", true),
+            romasku.dimmerBindSetting("triple_press_action", "dimmer", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What three short presses of a momentary wall switch send to the bound lights when its gestures drive them (as double_press_action; default none)", true),
+            romasku.dimmerGestures(["dimmer"], true),
+            romasku.dimmerPowerOnPerChannel(["dimmer"], true),
+            romasku.dimmerIdentify(["dimmer"], true),
+            // Device: technical settings last, on the device itself (no endpoint: they are the
+            // module's, not a channel's; the attributes are endpoint 1's Basic cluster).
+            romasku.mcuVersion("mcu_version", undefined, true),
+            romasku.factoryIdentity(true),
+            romasku.nwkCommandSecurity(true),
+            romasku.multiPressResetCount("multi_press_reset_count", undefined, true),
+            romasku.deviceConfig("device_config", undefined, 3),
+            romasku.deviceConfigExt("device_config_ext"),
+        ],
+        meta: { multiEndpoint: true },
+        onEvent: romasku.dimmerOnLevelRefresh([1]),
+        configure: async (device, coordinatorEndpoint, logger) => {
+            // Right after the conversion from the stock firmware Zigbee2MQTT may still hold the
+            // stock firmware's endpoints (1 and 242, no wall switch endpoint): its interview
+            // after the OTA can run before the converted module is back, and answers from its
+            // database. The wall switch's Bind source endpoint (2) and the new clusters would
+            // then stay unknown: interview it again first. Not answered now: configure goes on
+            // (endpoint 1 is there).
+            if (!device.getEndpoint(2)) {
+                try {
+                    await device.interview(true);
+                } catch (error) {
+                    // not answered now: the next configure tries again
+                }
+            }
+            // Right after a module restart the module answers with defaults (0) until the MCU
+            // has sent its values; reading then would leave 0 on the page. Wait for a real MCU
+            // version (a few seconds, longer while the module updates the MCU), then read.
+            // A module that does not answer at all is offline: stop after two failed reads
+            // in a row, 2 s apart (a single failure, e.g. while routes re-form after a
+            // restart, only costs one more try).
+            const mcuEndpoint = device.getEndpoint(1);
+            let mcuVersion;
+            for (let attempt = 0, failures = 0; attempt < 15; attempt++) {
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff12]); // mcu_version
+                    mcuVersion = result?.[0xff12];
+                    failures = 0;
+                } catch (error) {
+                    mcuVersion = undefined; // not answered
+                    if (++failures >= 2) break;
+                }
+                if (realMcuVersion(mcuVersion)) {
+                    await new Promise((resolve) => setTimeout(resolve, 1500)); // the rest of its DP dump
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+            // The virtual MCU's settings (its dp attributes, per channel), the custom curves (one
+            // each: 34-byte octet strings) and the slow zones, read once so none stays unknown
+            // (nothing reports them); not from a module that did not answer (offline).
+            if (realMcuVersion(mcuVersion)) {
+                for (const attrs of [[0xff30, 0xff32, 0xff34, 0xff36, 0xff38], [0xff3a], [0xff3c, 0xff3e]]) {
+                    try {
+                        await mcuEndpoint.read("genBasic", attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff59]); // factory_identity
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5d]); // nwk_command_security
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                // The module reports nwk_command_security to the Basic cluster's bindings when
+                // the coordinator stops answering joins through it (tc_link_key_stale) and when
+                // it answers again: bound to the coordinator (otherwise only a refresh shows it).
+                try {
+                    await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                } catch (error) {
+                    // not answered now; bound at the next configure
+                }
+            }
+
+
+
+            const dimmer1Dp = 1;
+            const dimmer1 = device.getEndpoint(dimmer1Dp);
+            await reporting.bind(dimmer1, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer1, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer1.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]],
+                                            ["genLevelCtrl", ["options", 0xff11, 0xff12]],
+                                            ["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11]],
+                                            ["genLevelCtrl", ["startUpCurrentLevel"]], ["lightingBallastCfg", [0xff10, 0xff11]],
+                                            // (a read of their own: a build before them refuses it, not the one above)
+                                            ["lightingBallastCfg", [0xff13, 0xff14]],
+                                            // (as that: both remote settings, builds from 1.2.0)
+                                            ["genLevelCtrl", [0xff13]],
+                                            ["genOnOffSwitchCfg", [0xff15, 0xff16]],
+                                            ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]]]) {
+                try {
+                    await dimmer1.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer1, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer1.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+        },
+        ota: true,
+    },
+    {
+        zigbeeModel: [
+            "TS110E-KLT-2CH",
+        ],
+        model: "TS110E_2gang_2",
+        vendor: "Tuya-custom",
+        description: "Custom dimmer (https://github.com/romasku/tuya-zigbee-switch)",
+        extend: [
+            deviceEndpoints({ endpoints: {"l1": 1, "l2": 2, } }),
+            romasku.dimmerTransition(["l1", "l2"], true),
+            light({ endpointNames: ["l1"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "l1", true),
+            romasku.dimmerMaxLevel("max_level", "l1", true),
+            romasku.dimmerOnLevel("on_level", "l1"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "l1",
+                attrId: 0xff38,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (as Open Dimmer\u0027s; the dimming MCU is taken as linear in the conduction time). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: the table custom_curve (led_soft until it is set).",
+                minMcu: 0,
+            }),
+            romasku.dimmerPowerOnChannel("l1", true),
+            romasku.dimmerSwitchType("switch_type", "l1"),
+            romasku.hkCustomCurve("l1", 65338),
+            romasku.ownMcuNumeric({
+                name: "mcu_ramp",
+                endpointName: "l1",
+                attrId: 0xff30,
+                description: "The dimming MCU\u0027s own ramp (the two ramp bytes of its frame; the stock firmware sends 1500 with an on / off and 800 with a move), for the changes made at once (a fade time of 0) and any change while that ramp still runs (only the MCU knows where the lamp is on it; a hold waits for its end); this module\u0027s fades send their steps with none. 0: none. What a value does on this board\u0027s MCU has not been measured",
+                valueMin: 0,
+                valueMax: 65535,
+                unit: undefined,
+                minMcu: 0,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "l1",
+                attrId: 0xff32,
+                description: "Fade from dark to full when switched on (this module\u0027s own, as Open Dimmer\u0027s fade on; from dark it starts at the minimum). 0: at once, with the dimming MCU\u0027s own ramp (mcu_ramp)",
+                valueMin: 0,
+                valueMax: 60000,
+                unit: "s",
+                minMcu: 0,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "l1",
+                attrId: 0xff34,
+                description: "Fade from full to dark when switched off (this module\u0027s own, as Open Dimmer\u0027s fade off: slower in fade_off_slow_zone, then 80 ms at the minimum, dark below it). 0: at once, with the dimming MCU\u0027s own ramp (mcu_ramp)",
+                valueMin: 0,
+                valueMax: 60000,
+                unit: "s",
+                minMcu: 0,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "l1",
+                attrId: 0xff36,
+                description: "Wall switch hold over the whole range from the minimum to the maximum (slower in hold_slow_zone; from off after 0.7 s at the minimum)",
+                valueMin: 100,
+                valueMax: 60000,
+                unit: "s",
+                minMcu: 0,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.dimmerCountdown("l1", true),
+            romasku.dimmerSwitchMode("l1", true),
+            romasku.dimmerFastPress("l1", true),
+            romasku.dimmerStartupLevel("l1", true),
+            romasku.dimmerStartBoost("l1", true),
+            romasku.dimmerStartBoostLevel("l1"),
+            romasku.dimmerStartBoostFade("l1"),
+            romasku.dimmerLongPressFromOff("l1", true),
+            romasku.dimmerDoubleTapFull("l1", true),
+            romasku.dimmerLampCompensation("l1", true),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "l1",
+                attrId: 0xff3c,
+                description: "Switching off: the fade slows down to an even end (1 step in 10 ms at the minimum) in this lowest part of the range from min_level to max_level, then stays 80 ms at the minimum before dark (default 15; 0: linear down to the minimum)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 0,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "l1",
+                attrId: 0xff3e,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from min_level to max_level (to half a step in 10 ms at the minimum), to pick a very dim level; going down, and rising from off (default 25; 0: the hold's rate all the way)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 0,
+            }),
+            romasku.dimmerExecuteIfOff("l1", true),
+            romasku.dimmerOnLevelLocal("l1", true),
+            romasku.dimmerBrightnessFadeTime("l1", true),
+            romasku.dimmerRemoteHoldLocal("l1", true),
+            romasku.dimmerRemoteDoubleTap("l1", true),
+            romasku.dimmerBindSetting("bind_mode", "l1", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 3): auto (default) = mirror in the normal switch_mode, remote in detached; off = nothing; mirror = they follow the wall switch (on, off, a momentary switch's hold) and the module button; remote = only the wall switch's gestures drive them (single and press: toggle, hold: move, its release: stop, double / triple: their actions), in the normal switch_mode while the channel acts as before", true),
+            romasku.dimmerBindSetting("double_press_action", "l1", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What two short presses of a momentary wall switch send to the bound lights when its gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). In the normal switch_mode the channel itself acts on the presses too (two quick taps: max_level, or a toggle each with double_tap_full off)", true),
+            romasku.dimmerBindSetting("triple_press_action", "l1", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What three short presses of a momentary wall switch send to the bound lights when its gestures drive them (as double_press_action; default none)", true),
+            ...romasku.dimmerFollow("l1", ["l1", "l2"], true),
+            light({ endpointNames: ["l2"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "l2", true),
+            romasku.dimmerMaxLevel("max_level", "l2", true),
+            romasku.dimmerOnLevel("on_level", "l2"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "l2",
+                attrId: 0xff39,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (as Open Dimmer\u0027s; the dimming MCU is taken as linear in the conduction time). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: the table custom_curve (led_soft until it is set).",
+                minMcu: 0,
+            }),
+            romasku.dimmerPowerOnChannel("l2", true),
+            romasku.dimmerSwitchType("switch_type", "l2"),
+            romasku.hkCustomCurve("l2", 65339),
+            romasku.ownMcuNumeric({
+                name: "mcu_ramp",
+                endpointName: "l2",
+                attrId: 0xff31,
+                description: "The dimming MCU\u0027s own ramp (the two ramp bytes of its frame; the stock firmware sends 1500 with an on / off and 800 with a move), for the changes made at once (a fade time of 0) and any change while that ramp still runs (only the MCU knows where the lamp is on it; a hold waits for its end); this module\u0027s fades send their steps with none. 0: none. What a value does on this board\u0027s MCU has not been measured",
+                valueMin: 0,
+                valueMax: 65535,
+                unit: undefined,
+                minMcu: 0,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "l2",
+                attrId: 0xff33,
+                description: "Fade from dark to full when switched on (this module\u0027s own, as Open Dimmer\u0027s fade on; from dark it starts at the minimum). 0: at once, with the dimming MCU\u0027s own ramp (mcu_ramp)",
+                valueMin: 0,
+                valueMax: 60000,
+                unit: "s",
+                minMcu: 0,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "l2",
+                attrId: 0xff35,
+                description: "Fade from full to dark when switched off (this module\u0027s own, as Open Dimmer\u0027s fade off: slower in fade_off_slow_zone, then 80 ms at the minimum, dark below it). 0: at once, with the dimming MCU\u0027s own ramp (mcu_ramp)",
+                valueMin: 0,
+                valueMax: 60000,
+                unit: "s",
+                minMcu: 0,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "l2",
+                attrId: 0xff37,
+                description: "Wall switch hold over the whole range from the minimum to the maximum (slower in hold_slow_zone; from off after 0.7 s at the minimum)",
+                valueMin: 100,
+                valueMax: 60000,
+                unit: "s",
+                minMcu: 0,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.dimmerCountdown("l2", true),
+            romasku.dimmerSwitchMode("l2", true),
+            romasku.dimmerFastPress("l2", true),
+            romasku.dimmerStartupLevel("l2", true),
+            romasku.dimmerStartBoost("l2", true),
+            romasku.dimmerStartBoostLevel("l2"),
+            romasku.dimmerStartBoostFade("l2"),
+            romasku.dimmerLongPressFromOff("l2", true),
+            romasku.dimmerDoubleTapFull("l2", true),
+            romasku.dimmerLampCompensation("l2", true),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "l2",
+                attrId: 0xff3d,
+                description: "Switching off: the fade slows down to an even end (1 step in 10 ms at the minimum) in this lowest part of the range from min_level to max_level, then stays 80 ms at the minimum before dark (default 15; 0: linear down to the minimum)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 0,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "l2",
+                attrId: 0xff3f,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from min_level to max_level (to half a step in 10 ms at the minimum), to pick a very dim level; going down, and rising from off (default 25; 0: the hold's rate all the way)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 0,
+            }),
+            romasku.dimmerExecuteIfOff("l2", true),
+            romasku.dimmerOnLevelLocal("l2", true),
+            romasku.dimmerBrightnessFadeTime("l2", true),
+            romasku.dimmerRemoteHoldLocal("l2", true),
+            romasku.dimmerRemoteDoubleTap("l2", true),
+            romasku.dimmerBindSetting("bind_mode", "l2", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 4): auto (default) = mirror in the normal switch_mode, remote in detached; off = nothing; mirror = they follow the wall switch (on, off, a momentary switch's hold) and the module button; remote = only the wall switch's gestures drive them (single and press: toggle, hold: move, its release: stop, double / triple: their actions), in the normal switch_mode while the channel acts as before", true),
+            romasku.dimmerBindSetting("double_press_action", "l2", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What two short presses of a momentary wall switch send to the bound lights when its gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). In the normal switch_mode the channel itself acts on the presses too (two quick taps: max_level, or a toggle each with double_tap_full off)", true),
+            romasku.dimmerBindSetting("triple_press_action", "l2", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What three short presses of a momentary wall switch send to the bound lights when its gestures drive them (as double_press_action; default none)", true),
+            ...romasku.dimmerFollow("l2", ["l1", "l2"], true),
+            romasku.dimmerGestures(["l1", "l2"], true),
+            romasku.dimmerPowerOnPerChannel(["l1", "l2"], true),
+            romasku.dimmerIdentify(["l1", "l2"], true),
+            // Device: technical settings last, on the device itself (no endpoint: they are the
+            // module's, not a channel's; the attributes are endpoint 1's Basic cluster).
+            romasku.mcuVersion("mcu_version", undefined, "klt"),
+            romasku.factoryIdentity(true),
+            romasku.nwkCommandSecurity(true),
+            romasku.multiPressResetCount("multi_press_reset_count", undefined, true),
+            romasku.deviceConfig("device_config", undefined, true),
+            romasku.deviceConfigExt("device_config_ext"),
+        ],
+        meta: { multiEndpoint: true },
+        onEvent: romasku.dimmerOnLevelRefresh([1, 2]),
+        configure: async (device, coordinatorEndpoint, logger) => {
+            // Right after the conversion from the stock firmware Zigbee2MQTT may still hold the
+            // stock firmware's endpoints (1, 2 and 242, the same clusters on 1 and 2 but no wall
+            // switch endpoints): its interview after the OTA can run before the converted module
+            // is back, and answers from its database. The wall switches' Bind source endpoints
+            // (up to 4) and the new clusters would then stay unknown: interview it
+            // again first. Not answered now: configure goes on (endpoints 1 and 2 are there).
+            if (!device.getEndpoint(4)) {
+                try {
+                    await device.interview(true);
+                } catch (error) {
+                    // not answered now: the next configure tries again
+                }
+            }
+            // Right after a module restart the module answers with defaults (0) until the MCU
+            // has sent its values; reading then would leave 0 on the page. Wait for a real MCU
+            // version (a few seconds, longer while the module updates the MCU), then read.
+            // A module that does not answer at all is offline: stop after two failed reads
+            // in a row, 2 s apart (a single failure, e.g. while routes re-form after a
+            // restart, only costs one more try).
+            const mcuEndpoint = device.getEndpoint(1);
+            let mcuVersion;
+            for (let attempt = 0, failures = 0; attempt < 15; attempt++) {
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff12]); // mcu_version
+                    mcuVersion = result?.[0xff12];
+                    failures = 0;
+                } catch (error) {
+                    mcuVersion = undefined; // not answered
+                    if (++failures >= 2) break;
+                }
+                if (realMcuVersion(mcuVersion)) {
+                    await new Promise((resolve) => setTimeout(resolve, 1500)); // the rest of its DP dump
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+            // The virtual MCU's settings (its dp attributes, per channel), the custom curves (one
+            // each: 34-byte octet strings) and the slow zones, read once so none stays unknown
+            // (nothing reports them); not from a module that did not answer (offline).
+            if (realMcuVersion(mcuVersion)) {
+                for (const attrs of [[0xff30, 0xff32, 0xff34, 0xff36, 0xff38], [0xff31, 0xff33, 0xff35, 0xff37, 0xff39], [0xff3a], [0xff3b], [0xff3c, 0xff3d, 0xff3e, 0xff3f]]) {
+                    try {
+                        await mcuEndpoint.read("genBasic", attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff59]); // factory_identity
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5d]); // nwk_command_security
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                // The module reports nwk_command_security to the Basic cluster's bindings when
+                // the coordinator stops answering joins through it (tc_link_key_stale) and when
+                // it answers again: bound to the coordinator (otherwise only a refresh shows it).
+                try {
+                    await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                } catch (error) {
+                    // not answered now; bound at the next configure
+                }
+            }
+
+
+
+            const dimmer1Dp = 1;
+            const dimmer1 = device.getEndpoint(dimmer1Dp);
+            await reporting.bind(dimmer1, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer1, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer1.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]],
+                                            ["genLevelCtrl", ["options", 0xff11, 0xff12]],
+                                            ["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11]],
+                                            ["genLevelCtrl", ["startUpCurrentLevel"]], ["lightingBallastCfg", [0xff10, 0xff11]],
+                                            // (a read of their own: a build before them refuses it, not the one above)
+                                            ["lightingBallastCfg", [0xff13, 0xff14]],
+                                            // (as that: both remote settings, builds from 1.2.0)
+                                            ["genLevelCtrl", [0xff13]],
+                                            ["genOnOffSwitchCfg", [0xff15, 0xff16]],
+                                            ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                            ["genOnOffSwitchCfg", [0xff17, 0xff18, 0xff19]]]) {
+                try {
+                    await dimmer1.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer1, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer1.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+            const dimmer2Dp = 2;
+            const dimmer2 = device.getEndpoint(dimmer2Dp);
+            await reporting.bind(dimmer2, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer2, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer2.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]],
+                                            ["genLevelCtrl", ["options", 0xff11, 0xff12]],
+                                            ["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11]],
+                                            ["genLevelCtrl", ["startUpCurrentLevel"]], ["lightingBallastCfg", [0xff10, 0xff11]],
+                                            // (a read of their own: a build before them refuses it, not the one above)
+                                            ["lightingBallastCfg", [0xff13, 0xff14]],
+                                            // (as that: both remote settings, builds from 1.2.0)
+                                            ["genLevelCtrl", [0xff13]],
+                                            ["genOnOffSwitchCfg", [0xff15, 0xff16]],
+                                            ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]],
+                                            ["genOnOffSwitchCfg", [0xff17, 0xff18, 0xff19]]]) {
+                try {
+                    await dimmer2.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer2, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer2.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+        },
+        ota: true,
+    },
+    {
+        zigbeeModel: [
+            "TS110E-KLT-1CH",
+        ],
+        model: "TS110E_1gang_2",
+        vendor: "Tuya-custom",
+        description: "Custom dimmer (https://github.com/romasku/tuya-zigbee-switch)",
+        extend: [
+            deviceEndpoints({ endpoints: {"dimmer": 1, } }),
+            romasku.dimmerTransition(["dimmer"], true),
+            light({ endpointNames: ["dimmer"], effect: false, powerOnBehavior: false }),
+            romasku.dimmerMinLevel("min_level", "dimmer", true),
+            romasku.dimmerMaxLevel("max_level", "dimmer", true),
+            romasku.dimmerOnLevel("on_level", "dimmer"),
+            romasku.ownMcuEnum({
+                name: "dimming_curve",
+                endpointName: "dimmer",
+                attrId: 0xff38,
+                lookup: { "incandescent": 3, "led": 1, "led_deep": 4, "led_deeper": 5, "led_soft": 2, "linear": 0, "custom": 6 },
+                description: "Dimming curve (as Open Dimmer\u0027s; the dimming MCU is taken as linear in the conduction time). led_soft (default): gentle, suits most LED lamps. led: even perceived steps (CIE lightness). led_deep / led_deeper: more room at the dim end, for LED lamps that get bright soon above their minimum. incandescent: filament and halogen lamps. linear: as the stock firmware, conduction time follows the level. custom: the table custom_curve (led_soft until it is set).",
+                minMcu: 0,
+            }),
+            romasku.dimmerPowerOnChannel("dimmer", true),
+            romasku.dimmerSwitchType("switch_type", "dimmer"),
+            romasku.hkCustomCurve("dimmer", 65338),
+            romasku.ownMcuNumeric({
+                name: "mcu_ramp",
+                endpointName: "dimmer",
+                attrId: 0xff30,
+                description: "The dimming MCU\u0027s own ramp (the two ramp bytes of its frame; the stock firmware sends 1500 with an on / off and 800 with a move), for the changes made at once (a fade time of 0) and any change while that ramp still runs (only the MCU knows where the lamp is on it; a hold waits for its end); this module\u0027s fades send their steps with none. 0: none. What a value does on this board\u0027s MCU has not been measured",
+                valueMin: 0,
+                valueMax: 65535,
+                unit: undefined,
+                minMcu: 0,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_on_time",
+                endpointName: "dimmer",
+                attrId: 0xff32,
+                description: "Fade from dark to full when switched on (this module\u0027s own, as Open Dimmer\u0027s fade on; from dark it starts at the minimum). 0: at once, with the dimming MCU\u0027s own ramp (mcu_ramp)",
+                valueMin: 0,
+                valueMax: 60000,
+                unit: "s",
+                minMcu: 0,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "fade_off_time",
+                endpointName: "dimmer",
+                attrId: 0xff34,
+                description: "Fade from full to dark when switched off (this module\u0027s own, as Open Dimmer\u0027s fade off: slower in fade_off_slow_zone, then 80 ms at the minimum, dark below it). 0: at once, with the dimming MCU\u0027s own ramp (mcu_ramp)",
+                valueMin: 0,
+                valueMax: 60000,
+                unit: "s",
+                minMcu: 0,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_time",
+                endpointName: "dimmer",
+                attrId: 0xff36,
+                description: "Wall switch hold over the whole range from the minimum to the maximum (slower in hold_slow_zone; from off after 0.7 s at the minimum)",
+                valueMin: 100,
+                valueMax: 60000,
+                unit: "s",
+                minMcu: 0,
+                divisor: 1000,
+                valueStep: 0.05,
+            }),
+            romasku.dimmerCountdown("dimmer", true),
+            romasku.dimmerSwitchMode("dimmer", true),
+            romasku.dimmerFastPress("dimmer", true),
+            romasku.dimmerStartupLevel("dimmer", true),
+            romasku.dimmerStartBoost("dimmer", true),
+            romasku.dimmerStartBoostLevel("dimmer"),
+            romasku.dimmerStartBoostFade("dimmer"),
+            romasku.dimmerLongPressFromOff("dimmer", true),
+            romasku.dimmerDoubleTapFull("dimmer", true),
+            romasku.dimmerLampCompensation("dimmer", true),
+            romasku.ownMcuNumeric({
+                name: "fade_off_slow_zone",
+                endpointName: "dimmer",
+                attrId: 0xff3c,
+                description: "Switching off: the fade slows down to an even end (1 step in 10 ms at the minimum) in this lowest part of the range from min_level to max_level, then stays 80 ms at the minimum before dark (default 15; 0: linear down to the minimum)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 0,
+            }),
+            romasku.ownMcuNumeric({
+                name: "hold_slow_zone",
+                endpointName: "dimmer",
+                attrId: 0xff3e,
+                description: "Wall switch hold: dimming slows down in this lowest part of the range from min_level to max_level (to half a step in 10 ms at the minimum), to pick a very dim level; going down, and rising from off (default 25; 0: the hold's rate all the way)",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                minMcu: 0,
+            }),
+            romasku.dimmerExecuteIfOff("dimmer", true),
+            romasku.dimmerOnLevelLocal("dimmer", true),
+            romasku.dimmerBrightnessFadeTime("dimmer", true),
+            romasku.dimmerRemoteHoldLocal("dimmer", true),
+            romasku.dimmerRemoteDoubleTap("dimmer", true),
+            romasku.dimmerBindSetting("bind_mode", "dimmer", 0xff12, ["auto", "off", "mirror", "remote"], "Bound lights",
+                "What goes to the lights and groups bound to this channel's wall switch (in Bind: source endpoint 2): auto (default) = mirror in the normal switch_mode, remote in detached; off = nothing; mirror = they follow the wall switch (on, off, a momentary switch's hold) and the module button; remote = only the wall switch's gestures drive them (single and press: toggle, hold: move, its release: stop, double / triple: their actions), in the normal switch_mode while the channel acts as before", true),
+            romasku.dimmerBindSetting("double_press_action", "dimmer", 0xff13, ["none", "full", "off", "scene_1", "scene_2"], "Double press (bound lights)",
+                "What two short presses of a momentary wall switch send to the bound lights when its gestures drive them (bind_mode remote, or auto in the detached switch_mode): full brightness (default), off, or Recall Scene 1 / 2 of the group the Scenes binding goes to (scene ids of scene_store). In the normal switch_mode the channel itself acts on the presses too (two quick taps: max_level, or a toggle each with double_tap_full off)", true),
+            romasku.dimmerBindSetting("triple_press_action", "dimmer", 0xff14, ["none", "full", "off", "scene_1", "scene_2"], "Triple press (bound lights)",
+                "What three short presses of a momentary wall switch send to the bound lights when its gestures drive them (as double_press_action; default none)", true),
+            romasku.dimmerGestures(["dimmer"], true),
+            romasku.dimmerPowerOnPerChannel(["dimmer"], true),
+            romasku.dimmerIdentify(["dimmer"], true),
+            // Device: technical settings last, on the device itself (no endpoint: they are the
+            // module's, not a channel's; the attributes are endpoint 1's Basic cluster).
+            romasku.mcuVersion("mcu_version", undefined, "klt"),
+            romasku.factoryIdentity(true),
+            romasku.nwkCommandSecurity(true),
+            romasku.multiPressResetCount("multi_press_reset_count", undefined, true),
+            romasku.deviceConfig("device_config", undefined, 3),
+            romasku.deviceConfigExt("device_config_ext"),
+        ],
+        meta: { multiEndpoint: true },
+        onEvent: romasku.dimmerOnLevelRefresh([1]),
+        configure: async (device, coordinatorEndpoint, logger) => {
+            // Right after the conversion from the stock firmware Zigbee2MQTT may still hold the
+            // stock firmware's endpoints (1 and 242, no wall switch endpoint): its interview
+            // after the OTA can run before the converted module is back, and answers from its
+            // database. The wall switch's Bind source endpoint (2) and the new clusters would
+            // then stay unknown: interview it again first. Not answered now: configure goes on
+            // (endpoint 1 is there).
+            if (!device.getEndpoint(2)) {
+                try {
+                    await device.interview(true);
+                } catch (error) {
+                    // not answered now: the next configure tries again
+                }
+            }
+            // Right after a module restart the module answers with defaults (0) until the MCU
+            // has sent its values; reading then would leave 0 on the page. Wait for a real MCU
+            // version (a few seconds, longer while the module updates the MCU), then read.
+            // A module that does not answer at all is offline: stop after two failed reads
+            // in a row, 2 s apart (a single failure, e.g. while routes re-form after a
+            // restart, only costs one more try).
+            const mcuEndpoint = device.getEndpoint(1);
+            let mcuVersion;
+            for (let attempt = 0, failures = 0; attempt < 15; attempt++) {
+                try {
+                    const result = await mcuEndpoint.read("genBasic", [0xff12]); // mcu_version
+                    mcuVersion = result?.[0xff12];
+                    failures = 0;
+                } catch (error) {
+                    mcuVersion = undefined; // not answered
+                    if (++failures >= 2) break;
+                }
+                if (realMcuVersion(mcuVersion)) {
+                    await new Promise((resolve) => setTimeout(resolve, 1500)); // the rest of its DP dump
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+            // The virtual MCU's settings (its dp attributes, per channel), the custom curves (one
+            // each: 34-byte octet strings) and the slow zones, read once so none stays unknown
+            // (nothing reports them); not from a module that did not answer (offline).
+            if (realMcuVersion(mcuVersion)) {
+                for (const attrs of [[0xff30, 0xff32, 0xff34, 0xff36, 0xff38], [0xff3a], [0xff3c, 0xff3e]]) {
+                    try {
+                        await mcuEndpoint.read("genBasic", attrs);
+                    } catch (error) {
+                        // not answered now; read on the next configure or with a refresh
+                    }
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff59]); // factory_identity
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                try {
+                    await mcuEndpoint.read("genBasic", [0xff5d]); // nwk_command_security
+                } catch (error) {
+                    // an older build without it, or not answered now
+                }
+                // The module reports nwk_command_security to the Basic cluster's bindings when
+                // the coordinator stops answering joins through it (tc_link_key_stale) and when
+                // it answers again: bound to the coordinator (otherwise only a refresh shows it).
+                try {
+                    await reporting.bind(mcuEndpoint, coordinatorEndpoint, ["genBasic"]);
+                } catch (error) {
+                    // not answered now; bound at the next configure
+                }
+            }
+
+
+
+            const dimmer1Dp = 1;
+            const dimmer1 = device.getEndpoint(dimmer1Dp);
+            await reporting.bind(dimmer1, coordinatorEndpoint, ["genOnOff", "genLevelCtrl"]);
+            await reporting.onOff(dimmer1, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            await dimmer1.configureReporting("genLevelCtrl", [
+                {
+                    attribute: "currentLevel",
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            // The settings shown on the page, read once so none stays unknown.
+            for (const [cluster, attrs] of [["genOnOff", ["startUpOnOff"]], ["genLevelCtrl", ["onLevel"]],
+                                            ["lightingBallastCfg", ["minLevel", "maxLevel"]],
+                                            ["genOnOffSwitchCfg", ["switchType"]],
+                                            ["genLevelCtrl", ["options", 0xff11, 0xff12]],
+                                            ["genOnOff", [0xff10]], ["genOnOffSwitchCfg", [0xff10, 0xff11]],
+                                            ["genLevelCtrl", ["startUpCurrentLevel"]], ["lightingBallastCfg", [0xff10, 0xff11]],
+                                            // (a read of their own: a build before them refuses it, not the one above)
+                                            ["lightingBallastCfg", [0xff13, 0xff14]],
+                                            // (as that: both remote settings, builds from 1.2.0)
+                                            ["genLevelCtrl", [0xff13]],
+                                            ["genOnOffSwitchCfg", [0xff15, 0xff16]],
+                                            ["genOnOffSwitchCfg", [0xff12, 0xff13, 0xff14]]]) {
+                try {
+                    await dimmer1.read(cluster, attrs);
+                } catch (error) {
+                    // not answered now; read on the next configure or with a refresh
+                }
+            }
+            try {
+                // Wall switch gestures (Open Dimmer firmware); older module builds lack the cluster.
+                // Each gesture is an event: report changes only (maximum interval 0), else
+                // the stack repeats the last gesture every maximum interval (and Z2M with it).
+                await reporting.bind(dimmer1, coordinatorEndpoint, ["genMultistateInput"]);
+                await dimmer1.configureReporting("genMultistateInput", [
+                    {
+                        attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                        minimumReportInterval: 0,
+                        maximumReportInterval: 0,
+                        reportableChange: 1,
+                    },
+                ]);
+            } catch (error) {
+                // not there: no gestures
+            }
+        },
+        ota: true,
+    },
+    {
+        zigbeeModel: [
             "TS0004-AVB",
             "TS0004-Avatto-custom",
             "TS0004-AV-CUS",
@@ -1785,6 +8864,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.networkIndicator("network_led", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
@@ -1907,6 +8987,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -2004,6 +9085,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.networkIndicator("network_led", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
@@ -2126,6 +9208,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -2174,6 +9257,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -2222,6 +9306,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -2294,6 +9379,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -2366,6 +9452,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -2463,6 +9550,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -2535,6 +9623,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -2607,6 +9696,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -2654,6 +9744,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -2726,6 +9817,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -2799,6 +9891,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -2847,6 +9940,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -2944,6 +10038,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -2991,6 +10086,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -3063,6 +10159,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -3110,6 +10207,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -3158,6 +10256,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -3230,6 +10329,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"cover_switch": 1, "cover": 2, } }),
             romasku.deviceConfig("device_config", "cover_switch"),
+            romasku.deviceConfigExt("device_config_ext", "cover_switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "cover_switch"),
             romasku.networkIndicator("network_led", "cover_switch"),
             windowCovering({ 
@@ -3290,6 +10390,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"cover_switch_left": 1, "cover_switch_right": 2, "cover_left": 3, "cover_right": 4, } }),
             romasku.deviceConfig("device_config", "cover_switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "cover_switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "cover_switch_left"),
             romasku.networkIndicator("network_led", "cover_switch_left"),
             windowCovering({ 
@@ -3389,6 +10490,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -3436,6 +10538,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -3483,6 +10586,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -3555,6 +10659,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -3652,6 +10757,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -3699,6 +10805,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -3746,6 +10853,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -3818,6 +10926,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -3865,6 +10974,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -3937,6 +11047,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -3984,6 +11095,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -4057,6 +11169,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -4154,6 +11267,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.networkIndicator("network_led", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
@@ -4276,6 +11390,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -4323,6 +11438,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -4370,6 +11486,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -4417,6 +11534,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -4489,6 +11607,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
             romasku.pressAction("switch_left_press_action", "switch_left"),
@@ -4585,6 +11704,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -4632,6 +11752,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -4704,6 +11825,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -4801,6 +11923,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.networkIndicator("network_led", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
@@ -4923,6 +12046,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -4970,6 +12094,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -5017,6 +12142,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -5064,6 +12190,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -5111,6 +12238,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -5183,6 +12311,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -5280,6 +12409,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.networkIndicator("network_led", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
@@ -5402,6 +12532,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -5449,6 +12580,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -5497,6 +12629,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -5569,6 +12702,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.networkIndicator("network_led", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
@@ -5691,6 +12825,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -5788,6 +12923,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -5835,6 +12971,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -5882,6 +13019,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -5929,6 +13067,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -5976,6 +13115,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -6023,6 +13163,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -6072,6 +13213,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -6145,6 +13287,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -6242,6 +13385,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -6289,6 +13433,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -6336,6 +13481,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -6408,6 +13554,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -6505,6 +13652,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -6552,6 +13700,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -6624,6 +13773,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -6671,6 +13821,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -6743,6 +13894,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"cover_switch": 1, "cover": 2, } }),
             romasku.deviceConfig("device_config", "cover_switch"),
+            romasku.deviceConfigExt("device_config_ext", "cover_switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "cover_switch"),
             romasku.networkIndicator("network_led", "cover_switch"),
             windowCovering({ 
@@ -6803,6 +13955,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -6900,6 +14053,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -6947,6 +14101,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -7019,6 +14174,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -7091,6 +14247,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -7138,6 +14295,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -7185,6 +14343,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -7232,6 +14391,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.networkIndicator("network_led", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
@@ -7354,6 +14514,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -7426,6 +14587,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -7473,6 +14635,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -7546,6 +14709,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -7593,6 +14757,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -7650,6 +14815,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -7707,6 +14873,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -7764,6 +14931,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -7821,6 +14989,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -7913,6 +15082,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             onOff({ endpointNames: ["relay"] }),
             romasku.pressAction("switch_press_action", "switch"),
@@ -7969,6 +15139,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             onOff({ endpointNames: ["relay"] }),
             romasku.pressAction("switch_press_action", "switch"),
@@ -8025,6 +15196,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             onOff({ endpointNames: ["relay"] }),
             romasku.pressAction("switch_press_action", "switch"),
@@ -8081,6 +15253,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             onOff({ endpointNames: ["relay"] }),
             romasku.pressAction("switch_press_action", "switch"),
@@ -8137,6 +15310,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             onOff({ endpointNames: ["relay"] }),
             romasku.pressAction("switch_press_action", "switch"),
@@ -8194,6 +15368,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.pressAction("switch_0_press_action", "switch_0"),
             romasku.switchMode("switch_0_mode", "switch_0"),
@@ -8295,6 +15470,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch": 1, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.pressAction("switch_press_action", "switch"),
             romasku.switchMode("switch_mode", "switch"),
@@ -8345,6 +15521,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch": 1, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.pressAction("switch_press_action", "switch"),
             romasku.switchMode("switch_mode", "switch"),
@@ -8395,6 +15572,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.networkIndicator("network_led", "switch_0"),
             romasku.pressAction("switch_0_press_action", "switch_0"),
@@ -8497,6 +15675,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.pressAction("switch_0_press_action", "switch_0"),
             romasku.switchMode("switch_0_mode", "switch_0"),
@@ -8598,6 +15777,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch": 1, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.pressAction("switch_press_action", "switch"),
             romasku.switchMode("switch_mode", "switch"),
@@ -8648,6 +15828,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch": 1, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.pressAction("switch_press_action", "switch"),
             romasku.switchMode("switch_mode", "switch"),
@@ -8698,6 +15879,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.pressAction("switch_left_press_action", "switch_left"),
             romasku.switchMode("switch_left_mode", "switch_left"),
@@ -8765,6 +15947,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.pressAction("switch_left_press_action", "switch_left"),
             romasku.switchMode("switch_left_mode", "switch_left"),
@@ -8849,6 +16032,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.pressAction("switch_0_press_action", "switch_0"),
             romasku.switchMode("switch_0_mode", "switch_0"),
@@ -8950,6 +16134,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.pressAction("switch_0_press_action", "switch_0"),
             romasku.switchMode("switch_0_mode", "switch_0"),
@@ -9051,6 +16236,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch": 1, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.pressAction("switch_press_action", "switch"),
             romasku.switchMode("switch_mode", "switch"),
@@ -9101,6 +16287,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch": 1, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.pressAction("switch_press_action", "switch"),
             romasku.switchMode("switch_mode", "switch"),
@@ -9151,6 +16338,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch": 1, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.pressAction("switch_press_action", "switch"),
             romasku.switchMode("switch_mode", "switch"),
@@ -9201,6 +16389,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.pressAction("switch_left_press_action", "switch_left"),
             romasku.switchMode("switch_left_mode", "switch_left"),
@@ -9268,6 +16457,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.pressAction("switch_left_press_action", "switch_left"),
             romasku.switchMode("switch_left_mode", "switch_left"),
@@ -9352,6 +16542,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.pressAction("switch_left_press_action", "switch_left"),
             romasku.switchMode("switch_left_mode", "switch_left"),
@@ -9436,6 +16627,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.pressAction("switch_0_press_action", "switch_0"),
             romasku.switchMode("switch_0_mode", "switch_0"),
@@ -9537,6 +16729,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.pressAction("switch_left_press_action", "switch_left"),
             romasku.switchMode("switch_left_mode", "switch_left"),
@@ -9604,6 +16797,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch": 1, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.pressAction("switch_press_action", "switch"),
             romasku.switchMode("switch_mode", "switch"),
@@ -9654,6 +16848,7 @@ const definitions = [
             romasku.batteryPercentage(),
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.pressAction("switch_0_press_action", "switch_0"),
             romasku.switchMode("switch_0_mode", "switch_0"),
@@ -9754,6 +16949,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -9801,6 +16997,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -9874,6 +17071,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -9971,6 +17169,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.networkIndicator("network_led", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
@@ -10094,6 +17293,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -10152,6 +17352,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -10245,6 +17446,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -10342,6 +17544,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -10401,6 +17604,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -10494,6 +17698,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -10621,6 +17826,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -10668,6 +17874,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -10741,6 +17948,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -10839,6 +18047,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.networkIndicator("network_led", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
@@ -10961,6 +18170,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -11018,6 +18228,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -11075,6 +18286,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -11157,6 +18369,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -11239,6 +18452,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -11297,6 +18511,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -11389,6 +18604,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -11481,6 +18697,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -11608,6 +18825,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -11665,6 +18883,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -11757,6 +18976,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -11885,6 +19105,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.networkIndicator("network_led", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
@@ -12047,6 +19268,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -12104,6 +19326,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -12196,6 +19419,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -12323,6 +19547,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
             romasku.pressAction("switch_0_press_action", "switch_0"),
@@ -12484,6 +19709,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             onOff({ endpointNames: ["relay"] }),
             romasku.pressAction("switch_press_action", "switch"),
@@ -12540,6 +19766,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -12587,6 +19814,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -12659,6 +19887,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -12756,6 +19985,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -12803,6 +20033,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -12875,6 +20106,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -12972,6 +20204,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
             romasku.pressAction("switch_left_press_action", "switch_left"),
@@ -13063,6 +20296,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
             romasku.pressAction("switch_left_press_action", "switch_left"),
@@ -13189,6 +20423,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
             romasku.pressAction("switch_0_press_action", "switch_0"),
@@ -13350,6 +20585,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"cover_switch": 1, "cover": 2, } }),
             romasku.deviceConfig("device_config", "cover_switch"),
+            romasku.deviceConfigExt("device_config_ext", "cover_switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "cover_switch"),
             romasku.networkIndicator("network_led", "cover_switch"),
             windowCovering({ 
@@ -13410,6 +20646,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             onOff({ endpointNames: ["relay"] }),
             romasku.pressAction("switch_press_action", "switch"),
@@ -13466,6 +20703,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
             romasku.pressAction("switch_left_press_action", "switch_left"),
@@ -13557,6 +20795,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
             romasku.pressAction("switch_left_press_action", "switch_left"),
@@ -13683,6 +20922,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             onOff({ endpointNames: ["relay"] }),
             romasku.pressAction("switch_press_action", "switch"),
@@ -13739,6 +20979,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
             romasku.pressAction("switch_left_press_action", "switch_left"),
@@ -13830,6 +21071,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
             romasku.pressAction("switch_left_press_action", "switch_left"),
@@ -13956,6 +21198,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -14013,6 +21256,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -14105,6 +21349,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -14232,6 +21477,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -14359,6 +21605,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.networkIndicator("network_led", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
@@ -14522,6 +21769,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             onOff({ endpointNames: ["relay"] }),
             romasku.pressAction("switch_press_action", "switch"),
@@ -14579,6 +21827,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
             romasku.pressAction("switch_left_press_action", "switch_left"),
@@ -14671,6 +21920,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
             romasku.pressAction("switch_left_press_action", "switch_left"),
@@ -14797,6 +22047,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
             romasku.pressAction("switch_0_press_action", "switch_0"),
@@ -14958,6 +22209,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
             romasku.pressAction("switch_0_press_action", "switch_0"),
@@ -15119,6 +22371,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
             romasku.pressAction("switch_left_press_action", "switch_left"),
@@ -15245,6 +22498,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -15302,6 +22556,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -15395,6 +22650,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -15453,6 +22709,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -15545,6 +22802,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -15672,6 +22930,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             onOff({ endpointNames: ["relay"] }),
             romasku.pressAction("switch_press_action", "switch"),
@@ -15728,6 +22987,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
             romasku.pressAction("switch_left_press_action", "switch_left"),
@@ -15819,6 +23079,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             onOff({ endpointNames: ["relay"] }),
             romasku.pressAction("switch_press_action", "switch"),
@@ -15876,6 +23137,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             onOff({ endpointNames: ["relay"] }),
             romasku.pressAction("switch_press_action", "switch"),
@@ -15932,6 +23194,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
             romasku.pressAction("switch_left_press_action", "switch_left"),
@@ -16023,6 +23286,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
             romasku.pressAction("switch_left_press_action", "switch_left"),
@@ -16149,6 +23413,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
             romasku.pressAction("switch_left_press_action", "switch_left"),
@@ -16275,6 +23540,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
             romasku.pressAction("switch_0_press_action", "switch_0"),
@@ -16436,6 +23702,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
             romasku.pressAction("switch_left_press_action", "switch_left"),
@@ -16527,6 +23794,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             romasku.networkIndicator("network_led", "switch"),
             onOff({ endpointNames: ["relay"] }),
@@ -16574,6 +23842,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_0": 1, "switch_1": 2, "switch_2": 3, "switch_3": 4, "relay_0": 5, "relay_1": 6, "relay_2": 7, "relay_3": 8, } }),
             romasku.deviceConfig("device_config", "switch_0"),
+            romasku.deviceConfigExt("device_config_ext", "switch_0"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_0"),
             romasku.networkIndicator("network_led", "switch_0"),
             onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3"] }),
@@ -16696,6 +23965,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_middle": 2, "switch_right": 3, "relay_left": 4, "relay_middle": 5, "relay_right": 6, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_middle", "relay_right"] }),
@@ -16794,6 +24064,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             romasku.networkIndicator("network_led", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
@@ -16886,6 +24157,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch": 1, "relay": 2, } }),
             romasku.deviceConfig("device_config", "switch"),
+            romasku.deviceConfigExt("device_config_ext", "switch"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch"),
             onOff({ endpointNames: ["relay"] }),
             romasku.pressAction("switch_press_action", "switch"),
@@ -16942,6 +24214,7 @@ const definitions = [
         extend: [
             deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
             romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
             romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
             onOff({ endpointNames: ["relay_left", "relay_right"] }),
             romasku.pressAction("switch_left_press_action", "switch_left"),
@@ -17023,6 +24296,355 @@ const definitions = [
         },
         ota: true,
     },
+    {
+        zigbeeModel: [
+            "TS0601-6G",
+        ],
+        model: "TS0601_switch_8",
+        vendor: "Tuya-custom",
+        description: "Custom switch (https://github.com/romasku/tuya-zigbee-switch)",
+        extend: [
+            deviceEndpoints({ endpoints: {"relay_0": 1, "relay_1": 2, "relay_2": 3, "relay_3": 4, "relay_4": 5, "relay_5": 6, } }),
+            romasku.deviceConfig("device_config", "relay_0"),
+            romasku.deviceConfigExt("device_config_ext", "relay_0"),
+            romasku.dpConfig("dp_config", "relay_0"),
+            romasku.mcuVersion("mcu_version", "relay_0"),
+            romasku.multiPressResetCount("multi_press_reset_count", "relay_0"),
+            onOff({ endpointNames: ["relay_0", "relay_1", "relay_2", "relay_3", "relay_4", "relay_5"] }),
+        ],
+        meta: { multiEndpoint: true },
+        configure: async (device, coordinatorEndpoint, logger) => {
+            const endpoint1 = device.getEndpoint(1);
+            await reporting.onOff(endpoint1, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            const endpoint2 = device.getEndpoint(2);
+            await reporting.onOff(endpoint2, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            const endpoint3 = device.getEndpoint(3);
+            await reporting.onOff(endpoint3, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            const endpoint4 = device.getEndpoint(4);
+            await reporting.onOff(endpoint4, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            const endpoint5 = device.getEndpoint(5);
+            await reporting.onOff(endpoint5, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            const endpoint6 = device.getEndpoint(6);
+            await reporting.onOff(endpoint6, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+
+
+
+        },
+        ota: true,
+    },
+    {
+        zigbeeModel: [
+            "TS0601-TPZ2",
+        ],
+        model: "SFL02-Z-2",
+        vendor: "Tuya-custom",
+        description: "Custom switch (https://github.com/romasku/tuya-zigbee-switch)",
+        extend: [
+            deviceEndpoints({ endpoints: {"switch_left": 1, "switch_right": 2, "relay_left": 3, "relay_right": 4, } }),
+            romasku.deviceConfig("device_config", "switch_left"),
+            romasku.deviceConfigExt("device_config_ext", "switch_left"),
+            romasku.dpConfig("dp_config", "switch_left"),
+            romasku.mcuVersion("mcu_version", "switch_left"),
+            enumLookup({
+                name: "mode_l1",
+                endpointName: "switch_left",
+                lookup: { "switch_1": 0, "scene_1": 1 },
+                cluster: "genBasic",
+                attribute: { ID: 0xff20, type: 0x30 }, // enum8
+                description: "Switch 1 mode",
+                entityCategory: "config",
+            }),
+            enumLookup({
+                name: "mode_l2",
+                endpointName: "switch_left",
+                lookup: { "switch_2": 0, "scene_2": 1 },
+                cluster: "genBasic",
+                attribute: { ID: 0xff21, type: 0x30 }, // enum8
+                description: "Switch 2 mode",
+                entityCategory: "config",
+            }),
+            binary({
+                name: "backlight_mode",
+                endpointName: "switch_left",
+                cluster: "genBasic",
+                attribute: { ID: 0xff22, type: 0x10 }, // boolean
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Backlight mode",
+                entityCategory: "config",
+            }),
+            enumLookup({
+                name: "indicator_status",
+                endpointName: "switch_left",
+                lookup: { "off": 0, "relay": 1, "invert": 2 },
+                cluster: "genBasic",
+                attribute: { ID: 0xff23, type: 0x30 }, // enum8
+                description: "Indicator status",
+                entityCategory: "config",
+            }),
+            binary({
+                name: "induction_mode",
+                endpointName: "switch_left",
+                cluster: "genBasic",
+                attribute: { ID: 0xff24, type: 0x10 }, // boolean
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Induction mode",
+                entityCategory: "config",
+            }),
+            enumLookup({
+                name: "vibration_mode",
+                endpointName: "switch_left",
+                lookup: { "Gear 0": 0, "Gear 1": 1, "Gear 2": 2, "Gear 3": 3 },
+                cluster: "genBasic",
+                attribute: { ID: 0xff25, type: 0x30 }, // enum8
+                description: "Vibration",
+                entityCategory: "config",
+            }),
+            numeric({
+                name: "momentary_1",
+                endpointNames: ["switch_left"],
+                cluster: "genBasic",
+                attribute: { ID: 0xff26, type: 0x23 }, // uint32
+                description: "Momentary switch timer 1",
+                valueMin: 0,
+                valueMax: 3600,
+                unit: "s",
+                entityCategory: "config",
+            }),
+            numeric({
+                name: "momentary_2",
+                endpointNames: ["switch_left"],
+                cluster: "genBasic",
+                attribute: { ID: 0xff27, type: 0x23 }, // uint32
+                description: "Momentary switch timer 2",
+                valueMin: 0,
+                valueMax: 3600,
+                unit: "s",
+                entityCategory: "config",
+            }),
+            romasku.multiPressResetCount("multi_press_reset_count", "switch_left"),
+            onOff({ endpointNames: ["relay_left", "relay_right"] }),
+            romasku.pressAction("switch_left_press_action", "switch_left"),
+            romasku.switchMode("switch_left_mode", "switch_left"),
+            romasku.switchAction("switch_left_action_mode", "switch_left"),
+            romasku.relayMode("switch_left_relay_mode", "switch_left"),
+            romasku.relayIndex("switch_left_relay_index", "switch_left", 2),
+            romasku.bindedMode("switch_left_binded_mode", "switch_left"),
+            romasku.longPressDuration("switch_left_long_press_duration", "switch_left"),
+            romasku.levelMoveRate("switch_left_level_move_rate", "switch_left"),
+            romasku.pressAction("switch_right_press_action", "switch_right"),
+            romasku.switchMode("switch_right_mode", "switch_right"),
+            romasku.switchAction("switch_right_action_mode", "switch_right"),
+            romasku.relayMode("switch_right_relay_mode", "switch_right"),
+            romasku.relayIndex("switch_right_relay_index", "switch_right", 2),
+            romasku.bindedMode("switch_right_binded_mode", "switch_right"),
+            romasku.longPressDuration("switch_right_long_press_duration", "switch_right"),
+            romasku.levelMoveRate("switch_right_level_move_rate", "switch_right"),
+        ],
+        meta: { multiEndpoint: true },
+        configure: async (device, coordinatorEndpoint, logger) => {
+            const endpoint1 = device.getEndpoint(1);
+            await reporting.bind(endpoint1, coordinatorEndpoint, ["genMultistateInput"]);
+            // switch action:
+            await endpoint1.configureReporting("genMultistateInput", [
+                {
+                    attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            const endpoint2 = device.getEndpoint(2);
+            await reporting.bind(endpoint2, coordinatorEndpoint, ["genMultistateInput"]);
+            // switch action:
+            await endpoint2.configureReporting("genMultistateInput", [
+                {
+                    attribute: {ID: 0x0055 /* presentValue */, type: 0x21}, // uint16
+                    minimumReportInterval: 0,
+                    maximumReportInterval: constants.repInterval.MAX,
+                    reportableChange: 1,
+                },
+            ]);
+            const endpoint3 = device.getEndpoint(3);
+            await reporting.onOff(endpoint3, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+            const endpoint4 = device.getEndpoint(4);
+            await reporting.onOff(endpoint4, {
+                min: 0,
+                max: constants.repInterval.MAX,
+                change: 1,
+            });
+
+
+
+        },
+        ota: true,
+    },
 ];
+
+// The stock modules of the dimmer boards converted from stock (AVATTO ZDMS16-1, AVATTO ZDMS16-2, QA QADZ2, Tuya TS110E_1gang_1, Tuya TS110E_1gang_2, Tuya TS110E_2gang_1, Tuya TS110E_2gang_2):
+// zigbee-herdsman-converters' own definition, with OTA, for those boards' stock manufacturer
+// names only. Zigbee2MQTT then offers the conversion (the -from_tuya image of the OTA index)
+// with this file alone; tuya_with_ota.js gives OTA to some 60 stock models at once.
+{
+    let stockDefinitions = require("zigbee-herdsman-converters/devices/avatto");
+    stockDefinitions = stockDefinitions.definitions ?? stockDefinitions;
+    const stock = stockDefinitions.find((d) => d.model === "ZDMS16-1" && d.vendor === "AVATTO");
+    if (stock) {
+        const {zigbeeModel, ...stockWithoutIds} = stock;   // matched by the fingerprints below only
+        definitions.push({
+            ...stockWithoutIds,
+            fingerprint: [
+                {modelID: "TS0601", manufacturerName: "_TZE284_nqqylykc"},
+                {modelID: "TS0601", manufacturerName: "_TZE204_2cyb66xl"},
+                {modelID: "TS0601", manufacturerName: "_TZE204_5cuocqty"},
+                {modelID: "TS0601", manufacturerName: "_TZE204_huu3td85"},
+                {modelID: "TS0601", manufacturerName: "_TZE204_nqqylykc"},
+                {modelID: "TS0601", manufacturerName: "_TZE284_huu3td85"},
+            ],
+            ota: true,
+        });
+    } else {
+        console.warn("switch_custom.js: no stock AVATTO ZDMS16-1 definition in zigbee-herdsman-converters: the conversion OTA is not offered");
+    }
+}
+{
+    let stockDefinitions = require("zigbee-herdsman-converters/devices/avatto");
+    stockDefinitions = stockDefinitions.definitions ?? stockDefinitions;
+    const stock = stockDefinitions.find((d) => d.model === "ZDMS16-2" && d.vendor === "AVATTO");
+    if (stock) {
+        const {zigbeeModel, ...stockWithoutIds} = stock;   // matched by the fingerprints below only
+        definitions.push({
+            ...stockWithoutIds,
+            fingerprint: [
+                {modelID: "TS0601", manufacturerName: "_TZE284_jtbgusdc"},
+                {modelID: "TS0601", manufacturerName: "_TZE204_jtbgusdc"},
+                {modelID: "TS0601", manufacturerName: "_TZE204_o9gyszw2"},
+                {modelID: "TS0601", manufacturerName: "_TZE204_fjms2pi9"},
+                {modelID: "TS0601", manufacturerName: "_TZE284_fjms2pi9"},
+            ],
+            ota: true,
+        });
+    } else {
+        console.warn("switch_custom.js: no stock AVATTO ZDMS16-2 definition in zigbee-herdsman-converters: the conversion OTA is not offered");
+    }
+}
+{
+    let stockDefinitions = require("zigbee-herdsman-converters/devices/qa");
+    stockDefinitions = stockDefinitions.definitions ?? stockDefinitions;
+    const stock = stockDefinitions.find((d) => d.model === "QADZ2" && d.vendor === "QA");
+    if (stock) {
+        const {zigbeeModel, ...stockWithoutIds} = stock;   // matched by the fingerprints below only
+        definitions.push({
+            ...stockWithoutIds,
+            fingerprint: [
+                {modelID: "TS110E", manufacturerName: "_TZ3210_tkkb1ym8"},
+            ],
+            ota: true,
+        });
+    } else {
+        console.warn("switch_custom.js: no stock QA QADZ2 definition in zigbee-herdsman-converters: the conversion OTA is not offered");
+    }
+}
+{
+    let stockDefinitions = require("zigbee-herdsman-converters/devices/tuya");
+    stockDefinitions = stockDefinitions.definitions ?? stockDefinitions;
+    const stock = stockDefinitions.find((d) => d.model === "TS110E_1gang_1" && d.vendor === "Tuya");
+    if (stock) {
+        const {zigbeeModel, ...stockWithoutIds} = stock;   // matched by the fingerprints below only
+        definitions.push({
+            ...stockWithoutIds,
+            fingerprint: [
+                {modelID: "TS110E", manufacturerName: "_TZ3210_cyuyd5az"},
+                {modelID: "TS110E", manufacturerName: "_TZ3210_zxbtub8r"},
+            ],
+            ota: true,
+        });
+    } else {
+        console.warn("switch_custom.js: no stock Tuya TS110E_1gang_1 definition in zigbee-herdsman-converters: the conversion OTA is not offered");
+    }
+}
+{
+    let stockDefinitions = require("zigbee-herdsman-converters/devices/tuya");
+    stockDefinitions = stockDefinitions.definitions ?? stockDefinitions;
+    const stock = stockDefinitions.find((d) => d.model === "TS110E_1gang_2" && d.vendor === "Tuya");
+    if (stock) {
+        const {zigbeeModel, ...stockWithoutIds} = stock;   // matched by the fingerprints below only
+        definitions.push({
+            ...stockWithoutIds,
+            fingerprint: [
+                {modelID: "TS110E", manufacturerName: "_TZ3210_k1msuvg6"},
+                {modelID: "TS110E", manufacturerName: "_TZ3210_ngqk6jia"},
+            ],
+            ota: true,
+        });
+    } else {
+        console.warn("switch_custom.js: no stock Tuya TS110E_1gang_2 definition in zigbee-herdsman-converters: the conversion OTA is not offered");
+    }
+}
+{
+    let stockDefinitions = require("zigbee-herdsman-converters/devices/tuya");
+    stockDefinitions = stockDefinitions.definitions ?? stockDefinitions;
+    const stock = stockDefinitions.find((d) => d.model === "TS110E_2gang_1" && d.vendor === "Tuya");
+    if (stock) {
+        const {zigbeeModel, ...stockWithoutIds} = stock;   // matched by the fingerprints below only
+        definitions.push({
+            ...stockWithoutIds,
+            fingerprint: [
+                {modelID: "TS110E", manufacturerName: "_TZ3210_wdexaypg"},
+            ],
+            ota: true,
+        });
+    } else {
+        console.warn("switch_custom.js: no stock Tuya TS110E_2gang_1 definition in zigbee-herdsman-converters: the conversion OTA is not offered");
+    }
+}
+{
+    let stockDefinitions = require("zigbee-herdsman-converters/devices/tuya");
+    stockDefinitions = stockDefinitions.definitions ?? stockDefinitions;
+    const stock = stockDefinitions.find((d) => d.model === "TS110E_2gang_2" && d.vendor === "Tuya");
+    if (stock) {
+        const {zigbeeModel, ...stockWithoutIds} = stock;   // matched by the fingerprints below only
+        definitions.push({
+            ...stockWithoutIds,
+            fingerprint: [
+                {modelID: "TS110E", manufacturerName: "_TZ3210_3mpwqzuu"},
+                {modelID: "TS110E", manufacturerName: "_TZ3210_jl1jvahv"},
+                {modelID: "TS110E", manufacturerName: "_TZ3210_pagajpog"},
+            ],
+            ota: true,
+        });
+    } else {
+        console.warn("switch_custom.js: no stock Tuya TS110E_2gang_2 definition in zigbee-herdsman-converters: the conversion OTA is not offered");
+    }
+}
 
 module.exports = definitions;
