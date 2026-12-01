@@ -14,6 +14,8 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
 
 ## Next
 
+## 1.2.0-f91532a5 (2026-12-01), carries Open Dimmer 2.2.8
+
 - No firmware change. ZHA quirk: an AVATTO ZDMS16 shows its dimming MCU's version, firmware
   (also an Open Dimmer install that runs, failed or waits for a power cycle), build and Open
   Dimmer's health report, and has the two-wire link's job list, its confirmation and its
