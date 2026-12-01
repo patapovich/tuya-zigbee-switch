@@ -1,34 +1,43 @@
-# ZDMS16-2 module firmware downloads
+# Module firmware downloads
 
-How often Zigbee2MQTT has downloaded the AVATTO ZDMS16-2 module firmware of this fork (it
-carries [Open Dimmer](https://github.com/patapovich/open-dimmer) for the dimming MCU). Every
-build is a [release](https://github.com/patapovich/tuya-zigbee-switch/releases) (tag `zdms16-2-<build>`) and the OTA index
-points at its files, so these are GitHub's download counts of those files.
+How often Zigbee2MQTT has downloaded the dimmer module firmware of this fork: the AVATTO
+ZDMS16-2 and ZDMS16-1 builds (they carry [Open Dimmer](https://github.com/patapovich/open-dimmer)
+for the dimming MCU) and the Tuya TS110E builds. Every build is a set of
+[releases](https://github.com/patapovich/tuya-zigbee-switch/releases) (tags `zdms16-2-<build>`, `ts110e-3mpwqzuu-<build>`, `ts110e-1ch-<build>`, `ts110e-klt-<build>`),
+and the OTA index files point at their files, so these are GitHub's download counts of those
+files.
 
 - **Updates**: the normal image, an update from an earlier build of this firmware.
 - **Conversions**: the `-from_tuya` image, a module converted from the Tuya stock firmware.
 - **Forced**: the `-forced` image of the force index.
 
-| | Downloads |
-|---|---:|
-| Updates | 12 |
-| Conversions | 10 |
-| Forced | 5 |
+| | ZDMS16-2 | ZDMS16-1 (untested board) | TS110E 2-gang | TS110E 1-gang (experimental) | TS110E klt 2-gang (experimental) | TS110E klt 1-gang (experimental) |
+|---|---:|---:|---:|---:|---:|---:|
+| Updates | 14 | 0 | 0 | 0 | 0 | 0 |
+| Conversions | 11 | 0 | 0 | 0 | 0 | 0 |
+| Forced | 7 | 0 | 0 | 0 | 0 | 0 |
 
-Counts as of 2026-11-29 09:26 UTC (the last change; checked every hour by `.github/workflows/ota-downloads.yml` on `main`, GitHub's counts lag a few minutes). History:
+The TS110E 2-gang image is also the one the experimental 2-gang names get. A ZDMS16-2 on a
+build older than 1.2.0 downloads two images on its way to 1.2.0: the 1 MB flash map's
+transition build (a row of its own below), then the normal build.
+
+Counts as of 2026-12-01 08:05 UTC (the last change; checked every hour by `.github/workflows/ota-downloads.yml` on `main`, GitHub's counts lag a few minutes). History:
 [history.csv](history.csv).
 
 ## Per build
 
 Newest first. Builds nobody downloaded are deleted beyond the 10 newest.
 
-| Build | Released | Open Dimmer | Updates | Conversions | Forced |
-|---|---|---|---:|---:|---:|
-| [1.1.3-d903f5ea](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.1.3-d903f5ea) | 2026-11-24 | 2.2.8 | 4 | 6 | 1 |
-| [1.1.3-d983b68a](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.1.3-d983b68a) | 2026-11-21 | 2.2.6 | 2 | 1 | 1 |
-| [1.1.3-09a180fa](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.1.3-09a180fa) | 2026-11-20 | 2.2.6 | 2 | 1 | 1 |
-| [1.1.3-8ea2f5f2](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.1.3-8ea2f5f2) | 2026-11-20 | 2.2.6 | 2 | 1 | 1 |
-| [1.1.3-2b74dd50](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.1.3-2b74dd50) | 2026-11-20 | 2.2.5 | 2 | 1 | 1 |
+ZDMS16-1: updates / conversions / forced, `-` for a build without its images.
+
+| Build | Released | Open Dimmer | Updates | Conversions | Forced | ZDMS16-1 |
+|---|---|---|---:|---:|---:|---:|
+| [1.2.0-ebfc1d3d](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.2.0-ebfc1d3d) (1 MB transition) | 2026-11-30 | 2.2.8 | 2 | 1 | 2 | - |
+| [1.1.3-d903f5ea](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.1.3-d903f5ea) | 2026-11-24 | 2.2.8 | 4 | 6 | 1 | - |
+| [1.1.3-d983b68a](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.1.3-d983b68a) | 2026-11-21 | 2.2.6 | 2 | 1 | 1 | - |
+| [1.1.3-09a180fa](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.1.3-09a180fa) | 2026-11-20 | 2.2.6 | 2 | 1 | 1 | - |
+| [1.1.3-8ea2f5f2](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.1.3-8ea2f5f2) | 2026-11-20 | 2.2.6 | 2 | 1 | 1 | - |
+| [1.1.3-2b74dd50](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.1.3-2b74dd50) | 2026-11-20 | 2.2.5 | 2 | 1 | 1 | - |
 
 ## Notes
 
