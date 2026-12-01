@@ -1,10 +1,27 @@
+import re
+import time
+from decimal import ROUND_HALF_UP, Decimal
+from enum import IntEnum
 from typing import Final
 
 from zhaquirks import CustomCluster
-from zigpy.quirks.v2 import QuirkBuilder, ReportingConfig, SensorDeviceClass, EntityType
+try:
+    # zha-quirks 2 (Home Assistant 2026.11 has it): the quirk builder is zha-quirks' own,
+    # and zigpy.quirks.v2 only passes the old names on, with a deprecation warning.
+    from zhaquirks.builder import QuirkBuilder
+    from zhaquirks.builder.metadata import ReportingConfig
+    from zha.application import EntityType
+    from zha.application.platforms.sensor.device_class import SensorDeviceClass
+except ImportError:
+    from zigpy.quirks.v2 import QuirkBuilder, ReportingConfig, SensorDeviceClass, EntityType
+from zhaquirks.const import (
+    ALT_SHORT_PRESS, BUTTON_1, BUTTON_2, COMMAND, DOUBLE_PRESS, ENDPOINT_ID, LONG_PRESS,
+    LONG_RELEASE, SHORT_PRESS, TRIPLE_PRESS, ZHA_SEND_EVENT,
+)
 from zigpy.zcl import ClusterType, foundation
-from zigpy.zcl.clusters.general import OnOffConfiguration, SwitchType, MultistateInput, OnOff, Basic
+from zigpy.zcl.clusters.general import OnOffConfiguration, SwitchType, MultistateInput, OnOff, Basic, LevelControl
 from zigpy.zcl.clusters.closures import WindowCovering
+from zigpy.zcl.clusters.lighting import Ballast
 from zigpy.zcl.foundation import ZCLAttributeDef
 import zigpy.types as t
 
@@ -31,6 +48,14 @@ class SwitchType(t.enum8):
     Toggle = 0x00
     Momentary = 0x01
     Momentary_NC = 0x02
+
+
+class DimmerSwitchType(t.enum8):
+    """OnOffConfiguration switch_type of a dimmer endpoint (not SwitchType:
+    1 is a latching state switch here, 2 a push button)."""
+    Toggle = 0x00
+    State = 0x01
+    Momentary = 0x02
 
 
 class CoverSwitchType(t.enum8):
@@ -218,6 +243,602 @@ class CustomWindowCoveringCluster(CustomCluster, WindowCovering):
             is_manufacturer_specific=False,
         )
 
+
+class DimmerSwitchMode(t.enum8):
+    Normal = 0x00
+    Detached = 0x01
+    Off = 0x02
+
+
+class DimmerBindMode(t.enum8):
+    Auto = 0x00
+    Off = 0x01
+    Mirror = 0x02
+    Remote = 0x03
+
+
+class DimmerPressAction(t.enum8):
+    No_action = 0x00
+    Full = 0x01
+    Off = 0x02
+    Scene_1 = 0x03
+    Scene_2 = 0x04
+
+
+class DimmerFollow(t.enum8):
+    """The channel whose wall switch a channel goes along with: its number, 0 none."""
+    Off = 0x00
+    Channel_1 = 0x01
+    Channel_2 = 0x02
+
+
+class DimmerRemote(t.enum8):
+    """Bound remotes like the wall switch: bit 0 the hold, bit 1 the double tap. A bitmap8 in
+    the firmware; one list here, so a change of one cannot lose the other."""
+    Off = 0x00
+    Hold = 0x01
+    Double_tap = 0x02
+    Hold_and_double_tap = 0x03
+
+
+class DimmerStartUp(t.enum8):
+    """What a channel does when the power comes back. No toggle: a dimmer keeps Previous for
+    it, so ZHA's own list (which has it) is replaced by this one."""
+    Off = 0x00
+    On = 0x01
+    Previous = 0xFF
+
+
+class DimmingCurve(t.enum8):
+    Linear = 0
+    Led = 1
+    Led_soft = 2
+    Incandescent = 3
+    Led_deep = 4
+    Led_deeper = 5
+    Custom = 6
+
+
+def dimmer_attr(attr_id, attr_type, zcl_type=None):
+    """A read-write attribute of the firmware's own. zcl_type: its type in the firmware when
+    that is not attr_type's own (a zigpy without that argument sends attr_type's, and the
+    firmware refuses the write)."""
+    if zcl_type is not None:
+        try:
+            return ZCLAttributeDef(id=attr_id, type=attr_type, zcl_type=zcl_type, access="rw",
+                                   is_manufacturer_specific=False)
+        except TypeError:
+            pass
+    return ZCLAttributeDef(id=attr_id, type=attr_type, access="rw", is_manufacturer_specific=False)
+
+
+BITMAP8 = getattr(getattr(foundation, "DataTypeId", None), "map8", None)
+
+
+class CustomOnOffSwitchCfgCluster(CustomCluster, OnOffConfiguration):
+
+    class AttributeDefs(OnOffConfiguration.AttributeDefs):
+        # Standard ZCL defines switch_type as read-only; our firmware makes it
+        # writable so the physical dimmer type can be configured.
+        switch_type: Final = ZCLAttributeDef(
+            id=0x0000, type=DimmerSwitchType, access="rw", is_manufacturer_specific=False
+        )
+        # The wall switch of a dimmer channel (Open Dimmer, or the TS110E's module).
+        wall_switch_mode: Final = dimmer_attr(0xff10, DimmerSwitchMode)
+        fast_press: Final = dimmer_attr(0xff11, t.Bool)
+        bind_mode: Final = dimmer_attr(0xff12, DimmerBindMode)
+        double_press_action: Final = dimmer_attr(0xff13, DimmerPressAction)
+        triple_press_action: Final = dimmer_attr(0xff14, DimmerPressAction)
+        long_press_from_off: Final = dimmer_attr(0xff15, t.Bool)
+        double_tap_full: Final = dimmer_attr(0xff16, t.Bool)
+        follow: Final = dimmer_attr(0xff17, DimmerFollow)
+        follow_on_level: Final = dimmer_attr(0xff18, t.uint8_t)
+        follow_off_level: Final = dimmer_attr(0xff19, t.uint8_t)
+
+
+class DimmerOnOffCluster(CustomCluster, OnOff):
+
+    class AttributeDefs(OnOff.AttributeDefs):
+        countdown: Final = dimmer_attr(0xff10, t.uint32_t)
+
+
+class DimmerLevelControlCluster(CustomCluster, LevelControl):
+
+    class AttributeDefs(LevelControl.AttributeDefs):
+        on_level_local: Final = dimmer_attr(0xff11, t.uint8_t)
+        brightness_fade_time: Final = dimmer_attr(0xff12, t.uint16_t)
+        remote_like_wall_switch: Final = dimmer_attr(0xff13, DimmerRemote, BITMAP8)
+
+    def _update_attribute(self, attrid, value):
+        # The fade time unset (0xFFFF) is the module's own rate, the whole range in 2 s:
+        # shown as that.
+        if getattr(attrid, "id", attrid) == 0xff12 and value == 0xFFFF:
+            value = 20
+        super()._update_attribute(attrid, value)
+
+
+class DimmerBallastCluster(CustomCluster, Ballast):
+
+    class AttributeDefs(Ballast.AttributeDefs):
+        start_boost: Final = dimmer_attr(0xff10, t.uint16_t)
+        lamp_compensation: Final = dimmer_attr(0xff11, t.uint8_t)
+        start_boost_level: Final = dimmer_attr(0xff13, t.uint8_t)
+        start_boost_fade: Final = dimmer_attr(0xff14, t.uint16_t)
+
+
+# The wall switch's gestures of a dimmer channel, from 1, and what ZHA calls each as a device
+# trigger (press: the fast press, at once and with no single / double / triple after it).
+DIMMER_GESTURES = ("single", "double", "triple", "hold", "release", "press")
+DIMMER_GESTURE_TRIGGERS = (SHORT_PRESS, DOUBLE_PRESS, TRIPLE_PRESS, LONG_PRESS, LONG_RELEASE, ALT_SHORT_PRESS)
+
+
+def dimmer_gesture(value):
+    """The gesture in a present_value (a 4-bit counter << 4 | the gesture), "none" before any."""
+    gesture = int(value) & 0x0F
+    return DIMMER_GESTURES[gesture - 1] if 1 <= gesture <= len(DIMMER_GESTURES) else "none"
+
+
+class DimmerMultistateInputCluster(CustomMultistateInputCluster):
+    """The wall switch's gestures of a dimmer channel (momentary switch type, or any type in
+    the detached wall switch mode). present_value is a 4-bit counter << 4 | the gesture, so the
+    same gesture twice is two reports. Each new one is a ZHA event with the gesture as its
+    command: single, double, triple, hold, release or press."""
+
+    _last_gesture = None        # (present_value, when)
+
+    def handle_cluster_general_request(self, hdr, args, *rest, **kwargs):
+        super().handle_cluster_general_request(hdr, args, *rest, **kwargs)
+        if hdr.command_id != foundation.GeneralCommand.Report_Attributes:
+            return                                      # (a read is no gesture)
+        for report in args.attribute_reports:
+            if report.attrid == 0x0055:
+                self.gesture_reported(int(report.value.value))
+
+    def gesture_reported(self, value):
+        name, now = dimmer_gesture(value), time.monotonic()
+        if name == "none":
+            return
+        # The module sends a gesture again when no APS ACK came (up to ~7 s later). The same
+        # value again, or one whose counter is 1..7 behind the last one taken, within 10 s of
+        # it, is no new gesture (as in the Zigbee2MQTT converter).
+        last = self._last_gesture
+        if last is not None and now - last[1] < 10:
+            behind = ((last[0] >> 4) - (value >> 4)) & 0x0F
+            if value == last[0] or 1 <= behind <= 7:
+                return
+        self._last_gesture = (value, now)
+        self.listener_event(ZHA_SEND_EVENT, name, {"value": value})
+
+
+# --- The dimming MCU of an AVATTO ZDMS16: its readings and the two-wire link ----------------
+# As the Zigbee2MQTT converter's mcu_version, mcu_firmware, mcu_build, the health report and
+# mcu_flasher (helper_scripts/templates/switch_custom.js.jinja); tests/test_zha_mcu.py holds
+# the two to the same texts.
+
+MCU_VERSION, MCU_HEALTH, MCU_FLASHER_STATUS = 0xff12, 0xff48, 0xff50
+MCU_FLASHER, MCU_FLASHER_CONFIRM, MCU_BUILD = 0xff51, 0xff52, 0xff5f
+# The quirk's own: kept in ZHA's attribute cache, never read from or written to the module
+# (OpenDimmerBasicCluster answers them itself).
+MCU_FIRMWARE, MCU_FLASHER_CONFIRM_JOB = 0xffa0, 0xffa1
+UINT8 = getattr(getattr(foundation, "DataTypeId", None), "uint8", None)
+
+
+def mcu_attr(attr_id, attr_type):
+    """A read-only attribute the module reports to the Basic cluster's bindings."""
+    return ZCLAttributeDef(id=attr_id, type=attr_type, access="rp", is_manufacturer_specific=False)
+
+
+class DimmerFlasherJob(t.enum8):
+    """A job of the module's two-wire (SWD) link to the dimming MCU (Basic 0xff51, a uint8 in
+    the firmware: src/zigbee/mcu_flasher.h). The ones that write run only when their name was
+    chosen in DimmerFlasherConfirm within the last 60 s."""
+    Survey_dp = 0x01
+    Survey_full = 0x02
+    Update_bootloader = 0x03
+    Update_bootloader_force = 0x04
+    Install = 0x05
+    Abort = 0xFF
+
+
+class DimmerFlasherConfirm(t.enum8):
+    """The jobs that write, for their confirmation: Basic 0xff52 takes the job's name."""
+    Update_bootloader = 0x03
+    Update_bootloader_force = 0x04
+    Install = 0x05
+
+
+FLASHER_JOB_NAMES = {0x01: "survey_dp", 0x02: "survey_full", 0x03: "update_bootloader",
+                     0x04: "update_bootloader_force", 0x05: "install", 0x06: "dump", 0xFF: "abort"}
+FLASHER_STATES = ("idle", "running", "done", "failed", "aborted", "armed")
+FLASHER_ERRORS = (
+    "", "SWCLK held low (power-cycle the module, then try again)", "no answer (wires? power?)",
+    "not the expected PY32F002A", "SWD transfer failed", "busy", "unknown job",
+    "not confirmed: choose the job in MCU flasher confirm first (valid 60 s)",
+    "read-protected, unexpected option bytes or the bootloader write-protected",
+    "the MCU did not stop", "flash error (unlock, write protection or timeout)",
+    "the bootloader's checksum was wrong after writing it twice: the MCU stays stopped, its outputs off",
+    "Open Dimmer is there already (install takes a factory MCU: any without Open Dimmer's bootloader or app)",
+    "the option bytes did not read back as written (not loaded; try again)",
+    "no attach in the armed power-ups",
+    "after the option reload not unprotected and erased",
+    "kept: the MCU may be without firmware, so its install stays armed (it goes on at the next power-up; abort drops it once the MCU answers)",
+)
+STATE_MAX = 255     # Home Assistant refuses a longer state
+
+
+def seconds_text(ms):
+    """ms as seconds with one decimal, rounded as JavaScript's toFixed(1) does."""
+    return str(Decimal(ms / 1000).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+
+
+def flasher_status_text(raw):
+    """Basic 0xff50 (mcu_flasher_status_t, format 2: 47 bytes) in words; None for anything else."""
+    b = bytes(raw or b"")
+    if len(b) < 47 or b[0] != 2:
+        return None
+    u16 = lambda i: int.from_bytes(b[i:i + 2], "little")
+    u32 = lambda i: int.from_bytes(b[i:i + 4], "little")
+    hx = lambda v: f"0x{v:08X}"
+    state = FLASHER_STATES[b[1]] if b[1] < len(FLASHER_STATES) else f"state {b[1]}"
+    parts = [f"{state} {FLASHER_JOB_NAMES.get(b[2], f'job {b[2]}')}"]
+    if b[1] == 1:
+        parts.append(f"writing page {b[46] or 32}/32" if b[3] == 11 else
+                     "serving reads (abort ends the dump and restarts the MCU)" if b[2] == 6 and b[3] == 21
+                     else f"step {b[3]}")
+    if b[1] == 5:       # page 255: an install past its option bytes, taken up at every power-up
+        left = "the install goes on at every power-up" if b[46] == 255 else f"{b[46]} power-ups left"
+        parts.append(f"power-cycle the module now ({left})"
+                     + (f"; last attach stopped at step {b[3]}" if b[4] and b[4] != 16 else ""))
+    if b[4]:
+        error = FLASHER_ERRORS[b[4]] if b[4] < len(FLASHER_ERRORS) else str(b[4])
+        parts.append(f"error: {error}" + (f" (SWD {b[5]})" if b[5] else ""))
+    if u32(8):
+        parts.append(f"DPIDR {hx(u32(8))}")
+    if u32(16):
+        parts.append(f"CPUID {hx(u32(16))}, IDCODE {hx(u32(20))}, AP {hx(u32(12))}")
+    if u32(24):
+        rdp = 0 if b[24] == 0xAA else 2 if b[24] == 0xCC else 1
+        parts.append(f"OPTR {hx(u32(24))} (RDP {rdp}), WRPR {hx(u16(28))}, option bytes CRC {hx(u32(32))}")
+    if u32(36):
+        parts.append(f"ROM CRC {hx(u32(36))}")
+    if u32(40):
+        parts.append(f"{'flash (32 KB) CRC' if b[2] == 6 else 'sector 0 CRC'} {hx(u32(40))}")
+    if b[6]:
+        parts.append(f"bootloader v{b[6]}")
+    if b[7]:
+        parts.append(f"app {b[7] >> 6}.{(b[7] >> 4) & 3}.{b[7] & 15} build {u16(30)}")
+    elif b[2] in (5, 6) and u16(30):
+        parts.append(f"attached {u16(30)} ms after the module's start")
+    if b[1] >= 2:
+        parts.append(f"{seconds_text(u16(44))} s")
+    return "; ".join(parts)
+
+
+def flasher_status(raw):
+    """flasher_status_text, cut to what Home Assistant takes as a state."""
+    text = flasher_status_text(raw)
+    return text if text is None or len(text) <= STATE_MAX else text[:STATE_MAX - 1] + "\u2026"
+
+
+def shown_mcu_version(value):
+    """Basic 0xff12 as mcu_version shows it: "x.y.z" ("x.y.z own" is the module's mark of Open
+    Dimmer); None for the "" or "0.0.0" it answers before the dimming MCU has told it."""
+    text = str(value)
+    if not re.fullmatch(r"\d+\.\d+\.\d+( own)?", text) or text.startswith("0.0.0"):
+        return None
+    return text[:-4] if text.endswith(" own") else text
+
+
+MCU_INSTALL_NOTES = {1: "installing Open Dimmer",
+                     3: "Open Dimmer install failed (the MCU flasher status tells why)",
+                     5: "power-cycle the module to install Open Dimmer"}
+
+
+def mcu_install_note(status):
+    """An Open Dimmer install that runs, failed or waits for a power cycle, from Basic 0xff50."""
+    b = bytes(status or b"")
+    if len(b) < 47 or b[0] != 2 or b[2] != 5:
+        return None
+    return MCU_INSTALL_NOTES.get(b[1])
+
+
+def mcu_firmware(version, status, kept):
+    """Which firmware the dimming MCU runs, as mcu_firmware of the converter: Open Dimmer when
+    the module has identified it, else the factory one; while not Open Dimmer also an install
+    that runs, failed or waits for a power cycle. Open Dimmer is sticky: a bare 2.x or later
+    (a lost identity answer) does not undo it. kept: what was shown before. None: no change."""
+    note = mcu_install_note(status)
+    shown = shown_mcu_version(version)
+    if shown is not None:
+        own = str(version).endswith(" own") or (int(shown.split(".")[0]) >= 2 and kept == "Open Dimmer")
+    elif kept == "Open Dimmer":
+        return kept
+    elif kept is None or not kept.startswith("Tuya (stock)"):
+        return note                 # nothing known of the MCU yet: the install's note, if any
+    else:
+        own = False
+    if own:
+        return "Open Dimmer"
+    return f"Tuya (stock): {note}" if note else "Tuya (stock)"
+
+
+MCU_RESET_CAUSES = ((7, "low_power"), (6, "window_watchdog"), (5, "watchdog"), (4, "software"),
+                    (3, "power"), (2, "pin"), (1, "option_bytes"))
+
+
+def mcu_health(raw):
+    """Basic 0xff48, Open Dimmer's health report (from 2.2.0); None before its first report."""
+    b = bytes(raw or b"")
+    if len(b) < 17 or b[0] != 1:
+        return None
+    temperature = int.from_bytes(b[15:17], "little", signed=True)
+    return {
+        "uptime": int.from_bytes(b[1:5], "little"),
+        "zero_cross_losses": int.from_bytes(b[5:9], "little"),
+        "uart_rx_losses": int.from_bytes(b[9:13], "little"),
+        "reset_cause": ",".join(name for bit, name in MCU_RESET_CAUSES if b[13] & (1 << bit)) or "none",
+        "settings_ring_moved": bool(b[14] & 0x02),
+        "temperature": None if temperature == -32768 else temperature,
+    }
+
+
+def mcu_health_reading(key):
+    def reading(raw):
+        health = mcu_health(raw)
+        return None if health is None else health[key]
+    return reading
+
+
+def mcu_build(value):
+    """Basic 0xff5f: the build Open Dimmer told in its identity answer; 0 is none."""
+    return int(value) or None
+
+
+def attribute_id(attribute):
+    return attribute.id if isinstance(attribute, ZCLAttributeDef) else attribute
+
+
+class OpenDimmerBasicCluster(CustomBasicCluster):
+    """Basic of a module with Open Dimmer's dimming MCU behind it: its readings and the
+    two-wire link's controls. mcu_firmware and mcu_flasher_confirm_job are the quirk's own
+    (MCU_FIRMWARE, MCU_FLASHER_CONFIRM_JOB): they live in ZHA's cache only. mcu_flasher is
+    written, never read: the module takes the job and sets the attribute back to 0 at once,
+    so a read would only show "no job" in the list."""
+
+    class AttributeDefs(CustomBasicCluster.AttributeDefs):
+        mcu_version = mcu_attr(MCU_VERSION, t.CharacterString)
+        mcu_health = mcu_attr(MCU_HEALTH, t.LVBytes)
+        mcu_flasher_status = mcu_attr(MCU_FLASHER_STATUS, t.LVBytes)
+        mcu_flasher = dimmer_attr(MCU_FLASHER, DimmerFlasherJob, UINT8)
+        mcu_flasher_confirm = dimmer_attr(MCU_FLASHER_CONFIRM, t.CharacterString)
+        mcu_build = mcu_attr(MCU_BUILD, t.uint16_t)
+        mcu_firmware = mcu_attr(MCU_FIRMWARE, t.CharacterString)
+        mcu_flasher_confirm_job = dimmer_attr(MCU_FLASHER_CONFIRM_JOB, DimmerFlasherConfirm)
+
+    QUIRKS_OWN = frozenset((MCU_FIRMWARE, MCU_FLASHER_CONFIRM_JOB))
+    FROM_THE_CACHE = QUIRKS_OWN | {MCU_FLASHER}
+
+    def _in(self, attribute, ids):
+        try:
+            return self.find_attribute(attribute).id in ids
+        except KeyError:
+            return False
+
+    def _update_attribute(self, attrid, value):
+        super()._update_attribute(attrid, value)
+        if attribute_id(attrid) in (MCU_VERSION, MCU_FLASHER_STATUS):
+            kept = self.get("mcu_firmware")
+            firmware = mcu_firmware(self.get("mcu_version"), self.get("mcu_flasher_status"), kept)
+            if firmware is not None and firmware != kept:
+                super()._update_attribute(MCU_FIRMWARE, firmware)
+
+    async def read_attributes(self, attributes, *args, **kwargs):
+        """The quirk's own attributes and mcu_flasher from the cache, the others from the module."""
+        own = [attribute for attribute in attributes if self._in(attribute, self.FROM_THE_CACHE)]
+        rest = [attribute for attribute in attributes if not self._in(attribute, self.FROM_THE_CACHE)]
+        success, failure = await super().read_attributes(rest, *args, **kwargs) if rest else ({}, {})
+        for attribute in own:
+            value = self.get(self.find_attribute(attribute).name)
+            if value is not None:
+                success[attribute] = value
+        return success, failure
+
+    async def write_attributes(self, attributes, *args, **kwargs):
+        """A job chosen in mcu_flasher_confirm_job goes to the module as its name (0xff52);
+        the choice is kept for the select."""
+        attributes, job = dict(attributes), None
+        for attribute in [attribute for attribute in attributes if self._in(attribute, self.QUIRKS_OWN)]:
+            job = DimmerFlasherConfirm(attributes.pop(attribute))
+        if job is not None:
+            attributes["mcu_flasher_confirm"] = job.name.lower()
+        result = await super().write_attributes(attributes, *args, **kwargs)
+        if job is not None and all(record.status == foundation.Status.SUCCESS for record in result[0]):
+            super()._update_attribute(MCU_FLASHER_CONFIRM_JOB, job)
+        return result
+
+
+def open_dimmer_module(builder, flasher):
+    """The dimming MCU's readings on the module (Basic, endpoint 1), and with the two-wire
+    link the controls of mcu_flasher: hidden at first (Home Assistant: enable them on the
+    device's page), as the converter's device option mcu_flasher hides them."""
+    basic = Basic.cluster_id
+    diagnostic = dict(endpoint_id=1, entity_type=EntityType.DIAGNOSTIC)
+    builder = (
+        builder
+        # Its reporting is what binds the Basic cluster: the module sends the dimming MCU's
+        # version and build, the health report and the flasher's status to its bindings.
+        # Changes only: the version changes rarely.
+        .sensor("mcu_version", basic, attribute_converter=shown_mcu_version,
+                reporting_config=ReportingConfig(min_interval=0, max_interval=0, reportable_change=1),
+                translation_key="mcu_version", fallback_name="MCU version", **diagnostic)
+        .sensor("mcu_firmware", basic, translation_key="mcu_firmware", fallback_name="MCU firmware",
+                **diagnostic)
+        .sensor("mcu_build", basic, attribute_converter=mcu_build, attribute_initialized_from_cache=False,
+                translation_key="mcu_build", fallback_name="MCU build", **diagnostic)
+        .sensor("mcu_health", basic, attribute_converter=mcu_health_reading("uptime"),
+                attribute_initialized_from_cache=False, device_class=SensorDeviceClass.DURATION,
+                unit="min", unique_id_suffix="mcu_uptime",
+                translation_key="mcu_uptime", fallback_name="MCU uptime", **diagnostic)
+        .sensor("mcu_health", basic, attribute_converter=mcu_health_reading("reset_cause"),
+                unique_id_suffix="mcu_reset_cause",
+                translation_key="mcu_reset_cause", fallback_name="MCU reset cause", **diagnostic)
+        .sensor("mcu_health", basic, attribute_converter=mcu_health_reading("zero_cross_losses"),
+                unique_id_suffix="mcu_zero_cross_losses",
+                translation_key="mcu_zero_cross_losses", fallback_name="MCU zero-cross losses",
+                **diagnostic)
+        .sensor("mcu_health", basic, attribute_converter=mcu_health_reading("uart_rx_losses"),
+                unique_id_suffix="mcu_uart_rx_losses",
+                translation_key="mcu_uart_rx_losses", fallback_name="MCU UART receive losses",
+                **diagnostic)
+        .sensor("mcu_health", basic, attribute_converter=mcu_health_reading("temperature"),
+                device_class=SensorDeviceClass.TEMPERATURE, unit="\u00b0C",
+                unique_id_suffix="mcu_temperature",
+                translation_key="mcu_temperature", fallback_name="MCU temperature", **diagnostic)
+        .binary_sensor("mcu_health", basic, attribute_converter=mcu_health_reading("settings_ring_moved"),
+                       unique_id_suffix="mcu_settings_ring_moved",
+                       translation_key="mcu_settings_ring_moved", fallback_name="MCU settings relocated",
+                       **diagnostic)
+    )
+    if not flasher:
+        return builder
+    return (
+        builder
+        .sensor("mcu_flasher_status", basic, attribute_converter=flasher_status,
+                attribute_initialized_from_cache=False, initially_disabled=True,
+                translation_key="mcu_flasher_status", fallback_name="MCU flasher status", **diagnostic)
+        .enum("mcu_flasher", DimmerFlasherJob, basic, initially_disabled=True,
+              translation_key="mcu_flasher", fallback_name="MCU flasher",
+              endpoint_id=1, entity_type=EntityType.CONFIG)
+        .enum("mcu_flasher_confirm_job", DimmerFlasherConfirm, basic, initially_disabled=True,
+              translation_key="mcu_flasher_confirm", fallback_name="MCU flasher confirm",
+              endpoint_id=1, entity_type=EntityType.CONFIG)
+    )
+
+
+def dimmer_basic_cluster(settings):
+    """The Basic cluster of a dimmer board: with the board's own attributes for the settings
+    that are kept per channel there (DIMMERS), and on an Open Dimmer board those of its
+    dimming MCU (OpenDimmerBasicCluster)."""
+    base = OpenDimmerBasicCluster if settings["mcu"] else CustomBasicCluster
+    attributes = {
+        f"{dp['name']}_{dp['dimmer']}": dimmer_attr(dp["attr"], DimmingCurve if dp.get("curve") else t.uint32_t)
+        for dp in settings["datapoints"]
+    }
+    attribute_defs = type("AttributeDefs", (base.AttributeDefs,), attributes)
+    return type("DimmerBasicCluster", (base,), {"AttributeDefs": attribute_defs})
+
+
+# What a dimmer board's per-channel settings on its Basic cluster are called.
+DIMMER_DATAPOINT_LABELS = {
+    "dimming_curve": "Dimming curve",
+    "fade_on_time": "Fade on time",
+    "fade_off_time": "Fade off time",
+    "fade_off_slow_zone": "Fade off slow zone",
+    "hold_time": "Hold time",
+    "hold_slow_zone": "Hold slow zone",
+    "mcu_ramp": "Dimming MCU ramp",
+}
+
+
+def dimmer_channel_settings(builder, endpoint_id, dimmer, channels, settings):
+    """The settings of one dimmer channel beyond ZHA's own: Open Dimmer's on the AVATTO
+    ZDMS16, the module's on the TS110E. Their names (dimmer_<name>_<endpoint>) are the
+    Zigbee2MQTT converter's; what each does is in Open Dimmer's docs/FEATURES.md and in
+    docs/ts110e.md. A time the firmware keeps in ms is in ms here."""
+
+    def named(name, label, on_endpoint=endpoint_id):
+        return dict(
+            translation_key=f"dimmer_{name}_{endpoint_id}",
+            fallback_name=f"{label} {endpoint_id}",
+            endpoint_id=on_endpoint,
+            entity_type=EntityType.CONFIG,
+        )
+
+    switch_cfg, on_off = OnOffConfiguration.cluster_id, OnOff.cluster_id
+    level, ballast = LevelControl.cluster_id, Ballast.cluster_id
+    button = (BUTTON_1, BUTTON_2)[dimmer - 1] if dimmer <= 2 else f"button_{dimmer}"
+    builder = (
+        builder
+        .adds(DimmerOnOffCluster, endpoint_id=endpoint_id)
+        .adds(DimmerLevelControlCluster, endpoint_id=endpoint_id)
+        .adds(DimmerBallastCluster, endpoint_id=endpoint_id)
+        .adds(DimmerMultistateInputCluster, endpoint_id=endpoint_id)
+        # The last gesture, for a look; an automation takes the event (the triggers below):
+        # the same gesture twice does not change this. Its reporting is what binds the
+        # cluster: changes only (no maximum interval), else the module repeats the last
+        # gesture every interval.
+        .sensor("present_value", MultistateInput.cluster_id,
+                reporting_config=ReportingConfig(min_interval=0, max_interval=0, reportable_change=1),
+                device_class=SensorDeviceClass.ENUM, attribute_converter=dimmer_gesture,
+                translation_key=f"dimmer_action_{endpoint_id}",
+                fallback_name=f"Wall switch action {endpoint_id}", endpoint_id=endpoint_id)
+        .device_automation_triggers({
+            (trigger, button): {COMMAND: gesture, ENDPOINT_ID: endpoint_id}
+            for gesture, trigger in zip(DIMMER_GESTURES, DIMMER_GESTURE_TRIGGERS)})
+        .enum("wall_switch_mode", DimmerSwitchMode, switch_cfg, **named("switch_mode", "Wall switch mode"))
+        .switch("fast_press", switch_cfg, **named("fast_press", "Wall switch fast press"))
+        .switch("long_press_from_off", switch_cfg,
+                **named("long_press_from_off", "Long press from off rises from the minimum"))
+        .switch("double_tap_full", switch_cfg, **named("double_tap_full", "Double tap to full brightness"))
+        .number("countdown", on_off, min_value=0, max_value=86400, step=1, unit="s",
+                **named("countdown", "Auto-off countdown"))
+        .switch("options", level, **named("execute_if_off", "Set brightness while off"))
+        .number("on_level_local", level, min_value=1, max_value=255, step=1,
+                **named("on_level_local", "On level from the wall switch"))
+        .number("brightness_fade_time", level, min_value=0, max_value=60, step=0.1, unit="s",
+                multiplier=0.1, **named("brightness_fade_time", "Brightness fade time"))
+        .number("start_boost", ballast, min_value=0, max_value=750, step=50, unit="ms",
+                **named("start_boost", "Start boost"))
+        .number("lamp_compensation", ballast, min_value=0, max_value=63, step=1,
+                **named("lamp_compensation", "Lamp compensation"))
+    )
+    if settings["hk"]:
+        builder = (
+            builder
+            .number("start_boost_level", ballast, min_value=1, max_value=100, step=1, unit="%",
+                    **named("start_boost_level", "Start boost level"))
+            .number("start_boost_fade", ballast, min_value=0, max_value=1000, step=50, unit="ms",
+                    **named("start_boost_fade", "Start boost fade"))
+        )
+    if settings["remote"]:
+        builder = builder.enum("remote_like_wall_switch", DimmerRemote, level,
+                               **named("remote_like_wall_switch", "Bound remote like the wall switch"))
+    if settings["bindings"]:
+        builder = (
+            builder
+            .enum("bind_mode", DimmerBindMode, switch_cfg, **named("bind_mode", "Bound lights"))
+            .enum("double_press_action", DimmerPressAction, switch_cfg,
+                  **named("double_press_action", "Double press to bound lights"))
+            .enum("triple_press_action", DimmerPressAction, switch_cfg,
+                  **named("triple_press_action", "Triple press to bound lights"))
+        )
+        if channels > 1:
+            # The other channels only: a channel does not follow itself.
+            others = IntEnum(f"DimmerFollowOf{dimmer}", {
+                member.name: member.value for member in DimmerFollow
+                if member.value != dimmer and member.value <= channels})
+            builder = (
+                builder
+                .enum("follow", others, switch_cfg, **named("follow", "Follows the wall switch of"))
+                .number("follow_on_level", switch_cfg, min_value=1, max_value=254, step=1,
+                        **named("follow_on_level", "Follow on level"))
+                .number("follow_off_level", switch_cfg, min_value=0, max_value=254, step=1,
+                        **named("follow_off_level", "Follow off level"))
+            )
+    for dp in settings["datapoints"]:
+        if dp["dimmer"] != dimmer:
+            continue
+        attribute = f"{dp['name']}_{dp['dimmer']}"
+        naming = named(dp["name"], DIMMER_DATAPOINT_LABELS[dp["name"]], on_endpoint=1)
+        if dp.get("curve"):
+            builder = builder.enum(attribute, DimmingCurve, Basic.cluster_id, **naming)
+        else:
+            builder = builder.number(attribute, Basic.cluster_id, min_value=dp["min"], max_value=dp["max"],
+                                     step=dp["step"], unit=dp["unit"], **naming)
+    return builder
+
+
+
 '''``````````````````````````````````````````````````````````````````
   This file (`zha_quirk.py`) is generated. 
   
@@ -283,6 +904,26 @@ CONFIGS = [
     "TS0003-AVB;TS0003-AVB;BC2u;LD2i;SD3u;RC0;SD7u;RD4;SB6u;RC1;",
     "TS0003-AVB;TS0003-Avatto-custom;BC2u;LD2i;SD3u;RC0;SD7u;RD4;SB6u;RC1;",
     "TS0003-AVB;TS0003-AV-CUS;BC2u;LD2i;SD3u;RC0;SD7u;RD4;SB6u;RC1;",
+    "nqqylykc;TS0601-ZDMS16-1;DM1;M;SWD3D7;",
+    "nqqylykc;TS0601-ZDMS16-1;DM1;M;SWD3D7;",
+    "nqqylykc;TS0601-ZDMS16-1;DM1;M;SWD3D7;",
+    "nqqylykc;TS0601-ZDMS16-1;DM1;M;SWD3D7;",
+    "nqqylykc;TS0601-ZDMS16-1;DM1;M;SWD3D7;",
+    "nqqylykc;TS0601-ZDMS16-1;DM1;M;SWD3D7;",
+    "jtbgusdc;TS0601-ZDMS16-2;DM2;M;SWD3D7;",
+    "jtbgusdc;TS0601-ZDMS16-2;DM2;M;SWD3D7;",
+    "jtbgusdc;TS0601-ZDMS16-2;DM2;M;SWD3D7;",
+    "jtbgusdc;TS0601-ZDMS16-2;DM2;M;SWD3D7;",
+    "jtbgusdc;TS0601-ZDMS16-2;DM2;M;SWD3D7;",
+    "3mpwqzuu;TS110E-ZH-Z06;DM2;WB1B7;Y9600;HKB4C0C3C2;",
+    "3mpwqzuu;TS110E-ZH-Z06;DM2;WB1B7;Y9600;HKB4C0C3C2;",
+    "3mpwqzuu;TS110E-ZH-Z06;DM2;WB1B7;Y9600;HKB4C0C3C2;",
+    "3mpwqzuu;TS110E-ZH-Z06;DM2;WB1B7;Y9600;HKB4C0C3C2;",
+    "k1msuvg6;TS110E-HK-1CH;DM1;WB1B7;Y9600;HKB4C3C2;",
+    "k1msuvg6;TS110E-HK-1CH;DM1;WB1B7;Y9600;HKB4C3C2;",
+    "k1msuvg6;TS110E-HK-1CH;DM1;WB1B7;Y9600;HKB4C3C2;",
+    "pagajpog;TS110E-KLT-2CH;DM2;WB1B7;Y9600;HKB5B4C2C3;",
+    "ngqk6jia;TS110E-KLT-1CH;DM1;WB1B7;Y9600;HKB5C2C3;",
     "5ajpkyq6;TS0004-AVB;BC2u;LD2i;SD3u;RC0;SD7u;RD4;SB6u;RC1;SA0u;RC4;",
     "5ajpkyq6;TS0004-Avatto-custom;BC2u;LD2i;SD3u;RC0;SD7u;RD4;SB6u;RC1;SA0u;RC4;",
     "5ajpkyq6;TS0004-AV-CUS;BC2u;LD2i;SD3u;RC0;SD7u;RD4;SB6u;RC1;SA0u;RC4;",
@@ -562,7 +1203,72 @@ CONFIGS = [
     "Zemi-2-gang;Zemi-2-gang-ED;SC3u;RC2D4;IB7;SD2u;RB5C4;ID7;LP50;M;",
     "ilauzyjm;TS0011-ZS;SB0u;RD1A4;IA6;M;",
     "rbl8c85w;TS0012-ZS;SA0u;RD1A4;IC1;SB1u;RC0C2;IA5;M;",
+    "tdhnhhiy;TS0601-6G;WB1B7;Y9600;RT01;RT02;RT03;RT04;RT05;RT06;PT0E;M;",
+    "hktk6hze;TS0601-TPZ2;Y9600;ST18;ST19;RT181E;RT191F;PT26;M;",
 ]
+
+# The dimmer boards with settings of their own, by config. A kind: the TS110E's virtual MCU
+# (hk) or Open Dimmer, whether the build has the bound remotes' settings (remote) and the wall
+# switch's bindings, and the settings kept per channel on the Basic cluster (attribute, name,
+# channel, then the dimming curve's list or a number's range, step and unit).
+DIMMER_KINDS = [
+    {"hk": False, "remote": True, "bindings": True, "mcu": True, "flasher": True, "datapoints": [
+        {"attr": 0xff30, "name": "dimming_curve", "dimmer": 1, "curve": True},
+        {"attr": 0xff32, "name": "fade_on_time", "dimmer": 1, "min": 0, "max": 10000, "step": 50, "unit": "ms"},
+        {"attr": 0xff33, "name": "fade_off_time", "dimmer": 1, "min": 0, "max": 10000, "step": 50, "unit": "ms"},
+        {"attr": 0xff34, "name": "fade_off_slow_zone", "dimmer": 1, "min": 0, "max": 100, "step": 1, "unit": "%"},
+        {"attr": 0xff35, "name": "hold_time", "dimmer": 1, "min": 100, "max": 10000, "step": 50, "unit": "ms"},
+        {"attr": 0xff36, "name": "hold_slow_zone", "dimmer": 1, "min": 0, "max": 100, "step": 1, "unit": "%"},
+    ]},
+    {"hk": False, "remote": True, "bindings": True, "mcu": True, "flasher": True, "datapoints": [
+        {"attr": 0xff30, "name": "dimming_curve", "dimmer": 1, "curve": True},
+        {"attr": 0xff31, "name": "dimming_curve", "dimmer": 2, "curve": True},
+        {"attr": 0xff32, "name": "fade_on_time", "dimmer": 1, "min": 0, "max": 10000, "step": 50, "unit": "ms"},
+        {"attr": 0xff33, "name": "fade_off_time", "dimmer": 1, "min": 0, "max": 10000, "step": 50, "unit": "ms"},
+        {"attr": 0xff34, "name": "fade_off_slow_zone", "dimmer": 1, "min": 0, "max": 100, "step": 1, "unit": "%"},
+        {"attr": 0xff35, "name": "hold_time", "dimmer": 1, "min": 100, "max": 10000, "step": 50, "unit": "ms"},
+        {"attr": 0xff36, "name": "hold_slow_zone", "dimmer": 1, "min": 0, "max": 100, "step": 1, "unit": "%"},
+        {"attr": 0xff37, "name": "fade_on_time", "dimmer": 2, "min": 0, "max": 10000, "step": 50, "unit": "ms"},
+        {"attr": 0xff38, "name": "fade_off_time", "dimmer": 2, "min": 0, "max": 10000, "step": 50, "unit": "ms"},
+        {"attr": 0xff39, "name": "fade_off_slow_zone", "dimmer": 2, "min": 0, "max": 100, "step": 1, "unit": "%"},
+        {"attr": 0xff3a, "name": "hold_time", "dimmer": 2, "min": 100, "max": 10000, "step": 50, "unit": "ms"},
+        {"attr": 0xff3b, "name": "hold_slow_zone", "dimmer": 2, "min": 0, "max": 100, "step": 1, "unit": "%"},
+    ]},
+    {"hk": True, "remote": True, "bindings": True, "mcu": False, "flasher": False, "datapoints": [
+        {"attr": 0xff30, "name": "mcu_ramp", "dimmer": 1, "min": 0, "max": 65535, "step": 1, "unit": None},
+        {"attr": 0xff31, "name": "mcu_ramp", "dimmer": 2, "min": 0, "max": 65535, "step": 1, "unit": None},
+        {"attr": 0xff32, "name": "fade_on_time", "dimmer": 1, "min": 0, "max": 60000, "step": 50, "unit": "ms"},
+        {"attr": 0xff33, "name": "fade_on_time", "dimmer": 2, "min": 0, "max": 60000, "step": 50, "unit": "ms"},
+        {"attr": 0xff34, "name": "fade_off_time", "dimmer": 1, "min": 0, "max": 60000, "step": 50, "unit": "ms"},
+        {"attr": 0xff35, "name": "fade_off_time", "dimmer": 2, "min": 0, "max": 60000, "step": 50, "unit": "ms"},
+        {"attr": 0xff36, "name": "hold_time", "dimmer": 1, "min": 100, "max": 60000, "step": 50, "unit": "ms"},
+        {"attr": 0xff37, "name": "hold_time", "dimmer": 2, "min": 100, "max": 60000, "step": 50, "unit": "ms"},
+        {"attr": 0xff38, "name": "dimming_curve", "dimmer": 1, "curve": True},
+        {"attr": 0xff39, "name": "dimming_curve", "dimmer": 2, "curve": True},
+        {"attr": 0xff3c, "name": "fade_off_slow_zone", "dimmer": 1, "min": 0, "max": 100, "step": 1, "unit": "%"},
+        {"attr": 0xff3e, "name": "hold_slow_zone", "dimmer": 1, "min": 0, "max": 100, "step": 1, "unit": "%"},
+        {"attr": 0xff3d, "name": "fade_off_slow_zone", "dimmer": 2, "min": 0, "max": 100, "step": 1, "unit": "%"},
+        {"attr": 0xff3f, "name": "hold_slow_zone", "dimmer": 2, "min": 0, "max": 100, "step": 1, "unit": "%"},
+    ]},
+    {"hk": True, "remote": True, "bindings": True, "mcu": False, "flasher": False, "datapoints": [
+        {"attr": 0xff30, "name": "mcu_ramp", "dimmer": 1, "min": 0, "max": 65535, "step": 1, "unit": None},
+        {"attr": 0xff32, "name": "fade_on_time", "dimmer": 1, "min": 0, "max": 60000, "step": 50, "unit": "ms"},
+        {"attr": 0xff34, "name": "fade_off_time", "dimmer": 1, "min": 0, "max": 60000, "step": 50, "unit": "ms"},
+        {"attr": 0xff36, "name": "hold_time", "dimmer": 1, "min": 100, "max": 60000, "step": 50, "unit": "ms"},
+        {"attr": 0xff38, "name": "dimming_curve", "dimmer": 1, "curve": True},
+        {"attr": 0xff3c, "name": "fade_off_slow_zone", "dimmer": 1, "min": 0, "max": 100, "step": 1, "unit": "%"},
+        {"attr": 0xff3e, "name": "hold_slow_zone", "dimmer": 1, "min": 0, "max": 100, "step": 1, "unit": "%"},
+    ]},
+]
+
+DIMMERS = {
+    "nqqylykc;TS0601-ZDMS16-1;DM1;M;SWD3D7;": DIMMER_KINDS[0],
+    "jtbgusdc;TS0601-ZDMS16-2;DM2;M;SWD3D7;": DIMMER_KINDS[1],
+    "3mpwqzuu;TS110E-ZH-Z06;DM2;WB1B7;Y9600;HKB4C0C3C2;": DIMMER_KINDS[2],
+    "k1msuvg6;TS110E-HK-1CH;DM1;WB1B7;Y9600;HKB4C3C2;": DIMMER_KINDS[3],
+    "pagajpog;TS110E-KLT-2CH;DM2;WB1B7;Y9600;HKB5B4C2C3;": DIMMER_KINDS[2],
+    "ngqk6jia;TS110E-KLT-1CH;DM1;WB1B7;Y9600;HKB5C2C3;": DIMMER_KINDS[3],
+}
 
 for config in CONFIGS:
     zb_manufacturer, zb_model, *peripherals = config.rstrip(";").split(";")
@@ -572,10 +1278,13 @@ for config in CONFIGS:
     indicators_cnt = 0
     cover_switch_cnt = 0
     cover_cnt = 0
+    dimmer_cnt = 0
     has_dedicated_net_led = False
     for peripheral in peripherals:
         if peripheral == "SLP":
             continue
+        if peripheral[:2] == "SW":
+            continue  # SW<clk><dio>: the SWD master's pins, not a switch
         if peripheral[0] == "R":
             relay_cnt += 1
         if peripheral[0] == 'S':
@@ -586,6 +1295,8 @@ for config in CONFIGS:
             cover_cnt += 1
         if peripheral[0] == 'I':
             indicators_cnt += 1
+        if peripheral[:2] == "DM":
+            dimmer_cnt = max(dimmer_cnt, int(peripheral[2:]))
         if peripheral[0] == 'L':
             has_dedicated_net_led = True
 
@@ -801,10 +1512,51 @@ for config in CONFIGS:
             )
         )
 
+    # A dimmer channel. Its light, its minimum and maximum dimming level (the Ballast
+    # cluster's min_level and max_level, 1-254), on level, start-up level and start-up
+    # behaviour are ZHA's own entities (the levels since zha 1.0.0, Home Assistant
+    # 2026.3): a number for them here would show each twice.
+    dimmer_settings = DIMMERS.get(config)
+    for endpoint_id in range(switch_cnt + relay_cnt + cover_switch_cnt + cover_cnt + 1, switch_cnt + relay_cnt + cover_switch_cnt + cover_cnt + dimmer_cnt + 1):
+        builder = (
+            builder
+            .removes(OnOffConfiguration.cluster_id, cluster_type=ClusterType.Client, endpoint_id=endpoint_id)
+            .adds(CustomOnOffSwitchCfgCluster, endpoint_id=endpoint_id)
+            .enum(
+                CustomOnOffSwitchCfgCluster.AttributeDefs.switch_type.name,
+                DimmerSwitchType,
+                CustomOnOffSwitchCfgCluster.cluster_id,
+                translation_key="dimmer_switch_type_"+str(endpoint_id),
+                fallback_name="Dimmer switch type "+str(endpoint_id),
+                endpoint_id=endpoint_id,
+                entity_type=EntityType.CONFIG,
+            )
+        )
+        if hasattr(builder, "prevent_default_entity_creation"):
+            builder = (
+                builder
+                .prevent_default_entity_creation(endpoint_id=endpoint_id, cluster_id=OnOff.cluster_id,
+                                                 unique_id_suffix="StartUpOnOff")
+                .enum(
+                    OnOff.AttributeDefs.start_up_on_off.name,
+                    DimmerStartUp,
+                    OnOff.cluster_id,
+                    translation_key="dimmer_start_up_"+str(endpoint_id),
+                    fallback_name="Start-up behavior "+str(endpoint_id),
+                    endpoint_id=endpoint_id,
+                    entity_type=EntityType.CONFIG,
+                )
+            )
+        if dimmer_settings:
+            builder = dimmer_channel_settings(
+                builder, endpoint_id,
+                endpoint_id - (switch_cnt + relay_cnt + cover_switch_cnt + cover_cnt),
+                dimmer_cnt, dimmer_settings)
+
     builder = (
         builder
         .removes(Basic.cluster_id, cluster_type=ClusterType.Client, endpoint_id=1)
-        .adds(CustomBasicCluster, endpoint_id=1)
+        .adds(dimmer_basic_cluster(dimmer_settings) if dimmer_settings else CustomBasicCluster, endpoint_id=1)
         .number(
             CustomBasicCluster.AttributeDefs.multi_press_reset_count.name,
             CustomBasicCluster.cluster_id,
@@ -817,6 +1569,9 @@ for config in CONFIGS:
             entity_type=EntityType.CONFIG,
         )
     )
+
+    if dimmer_settings and dimmer_settings["mcu"]:
+        builder = open_dimmer_module(builder, dimmer_settings["flasher"])
 
     if has_dedicated_net_led:
         builder = (
