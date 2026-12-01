@@ -12,7 +12,10 @@
   is one-way ([two updates](./updating.md#avatto-zdms16-2-two-updates-to-120))
 - The ZDMS16-1 and the `fjms2pi9` names are untested but offered by the default index; other
   TS110E names are experimental ([ts110e.md](./ts110e.md#other-names-experimental))
-- Zigbee2MQTT only: ZHA gets on / off / level and three settings per channel, HOMEd nothing
+- Made for Zigbee2MQTT. ZHA gets each channel as a light with min / max level, on level,
+  start-up level and behaviour and the switch type, but none of the Open Dimmer settings, no
+  wall switch gestures and no install or update of Open Dimmer; checked in software against
+  ZHA, not on hardware ([updating.md](./updating.md#dimmers-under-zha)). HOMEd gets nothing
 - Report dimmer problems in [open-dimmer's issues](https://github.com/patapovich/open-dimmer/issues), not in upstream's tracker
 
 ### Bugs

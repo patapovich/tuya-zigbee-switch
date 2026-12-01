@@ -125,6 +125,7 @@ void stub_app_print_help(void) {
     puts("  set_pin <pin> <0|1>                   - Simulate GPIO input");
     puts("  read_pin <pin>                        - Read GPIO output");
     puts("  zcl_list_attrs                        - List all Zigbee attributes");
+    puts("  zcl_list_endpoints                    - List the endpoints' profile and device type");
     puts("  zcl_read <ep> <cluster> <attr>        - Read attribute (ep dec, IDs "
          "hex)");
     puts("  zcl_write <ep> <cluster> <attr> <v>   - Write attribute (v dec/hex)");
@@ -444,6 +445,21 @@ void stub_app_list_attrs(void) {
                 stub_app_print_attribute_value(attr);
             }
         }
+    }
+    printf("========================\n\n");
+}
+
+void stub_app_list_endpoints(void) {
+    uint8_t endpoints_count        = 0;
+    hal_zigbee_endpoint *endpoints = stub_zigbee_get_endpoints(&endpoints_count);
+
+    // What a simple descriptor request would tell: a coordinator picks the
+    // entities of an endpoint by its profile and device type.
+    printf("\n=== Zigbee Endpoints ===\n");
+    for (int i = 0; endpoints && i < endpoints_count; i++) {
+        printf("Endpoint %d: profile 0x%04x device 0x%04x version %d\n",
+               endpoints[i].endpoint, endpoints[i].profile_id,
+               endpoints[i].device_id, endpoints[i].device_version);
     }
     printf("========================\n\n");
 }

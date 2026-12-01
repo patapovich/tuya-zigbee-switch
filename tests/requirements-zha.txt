@@ -1,0 +1,6 @@
+# The ZHA that tests/test_zha_dimmers.py puts in front of the dimmer builds: the versions
+# Home Assistant 2026.11.1 pins (homeassistant/components/zha/manifest.json and
+# requirements_all.txt). Python 3.12 or newer. Beside requirements.txt:
+#   pip install -r requirements.txt -r tests/requirements-zha.txt
+zha==2.4.3
+zha-quirks==2.4.1

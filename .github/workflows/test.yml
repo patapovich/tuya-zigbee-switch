@@ -68,6 +68,26 @@ jobs:
       - name: Run tests
         run: make tests
 
+  # The dimmer builds under ZHA with no radio (tests/test_zha_dimmers.py), with the ZHA of
+  # tests/requirements-zha.txt from PyPI. A job of its own, and not one module-build waits for:
+  # PyPI being down must not hold a firmware build back. In make tests above these tests are
+  # skipped (no ZHA among the apt packages).
+  zha:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: ZHA and pytest (PyPI)
+        timeout-minutes: 10
+        run: |
+          python3 -m venv .venv-zha
+          .venv-zha/bin/pip install -q -r requirements.txt -r tests/requirements-zha.txt
+          .venv-zha/bin/pip freeze | grep -i -E '^(zha|zha-quirks|zigpy|bellows)=='
+      - name: Build the stub
+        run: make stub/build
+      - name: The dimmers under ZHA
+        timeout-minutes: 10
+        run: .venv-zha/bin/python -m pytest tests/test_zha_dimmers.py tests/test_zha_quirk.py -v
+
   # patapovich fork, home-dimmer: a pushed change gets its module firmware (the OTA images on
   # home-dimmer_build) at once. py32-bump (on the default branch: dispatched workflows run from
   # there) builds when home-dimmer_build is older than home-dimmer, with its own lint and tests;

@@ -8,9 +8,8 @@ This page describes **converting** and **updating** supported devices **wireless
 - *ZHA can't re-interview and update pinouts*
 - *HOMEd supports only local updates and can't edit pinouts*
 - *Dimmers (AVATTO ZDMS16-2 / ZDMS16-1, TS110E; this fork's builds) are made and tested with
-  Zigbee2MQTT only. The ZHA quirk covers on / off / level and, per channel, min level, max
-  level and the switch type: none of the other dimmer settings, no install or update of Open
-  Dimmer, no warning for untested names. HOMEd has no dimmer support.*
+  Zigbee2MQTT only. ZHA gets a part of them ([Dimmers under ZHA](#dimmers-under-zha)).
+  HOMEd has no dimmer support.*
 
 > [!CAUTION]  
 > The main branch is generally safe. However, bugs in the code **can brick your device**.  
@@ -378,6 +377,7 @@ Custom quirks / converters / extensions:
 <summary> ZHA steps </summary>  
 
 1. (Re)download them from [`zha/`][quirks] (main branch)  
+  ⤷ dimmers (ZDMS16-2 / ZDMS16-1, TS110E): from the [fork's build branch](https://github.com/patapovich/tuya-zigbee-switch/tree/home-dimmer_build/zha) instead  
 2. (Re)place them in `homeassistant/custom_zha_quirks/`  
 3. Specify the custom quirks path in the configuration file (see [# OTA index](#ota-index))
 4. Restart HA to apply
@@ -412,6 +412,33 @@ _Or your custom path if you changed it in `homed-zigbee.conf` file (`device/exte
 4. Reconfigure device (does not remove user settings or binds) or remove it and add again
 
 </details>
+
+### Dimmers under ZHA
+
+The dimmer builds (AVATTO ZDMS16-2 / ZDMS16-1, TS110E) are made for Zigbee2MQTT. Under ZHA,
+with the quirk file of the
+[fork's build branch](https://github.com/patapovich/tuya-zigbee-switch/tree/home-dimmer_build/zha):
+
+| | ZHA shows |
+|---|---|
+| Each channel | A light: on / off and brightness |
+| Settings of a channel | Minimum and maximum dimming level, on level, start-up level, start-up behaviour, default move rate and the wall switch type (toggle, state, momentary) |
+| Once for the module | Multi-press reset count, firmware update, identify |
+
+Not under ZHA:
+
+- the Open Dimmer settings (dimming curve, fade and hold times, bind mode and the rest)
+- the wall switch gestures (single, double, triple, hold)
+- `mcu_flasher`, the install and update of Open Dimmer on the dimming MCU: that takes
+  Zigbee2MQTT or an SWD programmer
+- the warning the Zigbee2MQTT converter shows for an untested name
+- a new interview after a conversion: remove the module and pair it again
+
+How this was checked: `tests/test_zha_dimmers.py` puts ZHA itself (the versions of Home
+Assistant 2026.11) in front of the firmware built for a PC, for each dimmer build, and compares
+what ZHA shows and sets with the firmware's attributes. Not on hardware: nobody has paired a
+dimmer with ZHA yet, so pairing, the update over the air and reporting are untested there.
+Reports are welcome in [open-dimmer's issues](https://github.com/patapovich/open-dimmer/issues).
 
 [quirks]: https://github.com/romasku/tuya-zigbee-switch/tree/main/zha
 [converters]: https://github.com/romasku/tuya-zigbee-switch/tree/main/zigbee2mqtt/converters

@@ -29,6 +29,7 @@ void stub_app_show_status(void);
 hal_zigbee_attribute *stub_app_find_attr(uint8_t ep, uint16_t cluster,
                                          uint16_t attr);
 void stub_app_list_attrs(void);
+void stub_app_list_endpoints(void);
 
 void stub_app_print_attribute_value(hal_zigbee_attribute *attr);
 const char *stub_app_attribute_value_to_string(hal_zigbee_attribute *attr,

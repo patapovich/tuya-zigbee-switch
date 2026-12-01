@@ -16,6 +16,12 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
 
 - Docs: the TS110E pages no longer describe updating from builds before 1.2.0 (none was
   published); ts110e.md says how a later update goes.
+- No firmware change. ZHA quirk: a dimmer's minimum and maximum level no longer show twice
+  (ZHA has numbers of its own for them since Home Assistant 2026.3), and the quirk loads
+  without deprecation warnings on Home Assistant 2026.11.
+- What ZHA gets from a dimmer is now tested with ZHA itself in front of the firmware built
+  for a PC, for every dimmer build, and listed in
+  [updating.md](updating.md#dimmers-under-zha). Not tested on hardware.
 
 ## 1.2.0-7005a5d0 (2026-12-01), carries Open Dimmer 2.2.8
 

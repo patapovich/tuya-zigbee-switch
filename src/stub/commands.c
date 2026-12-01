@@ -171,6 +171,14 @@ static int cmd_zcl_list_attrs(int argc, char **argv) {
     return 0;
 }
 
+static int cmd_zcl_list_endpoints(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
+    stub_app_list_endpoints();
+    io_res_ok(NULL);
+    return 0;
+}
+
 static int cmd_zcl_read(int argc, char **argv) {
     if (argc != 4) {
         fprintf(stderr, "Usage: zcl_read <ep:dec> <cluster:hex> <attr:hex>\n");
@@ -1200,6 +1208,7 @@ static const SimpleReplCommand kCmds[] = {
     { "zcl_read",            cmd_zcl_read            },
     { "zcl_write",           cmd_zcl_write           },
     { "zcl_list_attrs",      cmd_zcl_list_attrs      },
+    { "zcl_list_endpoints",  cmd_zcl_list_endpoints  },
     { "zcl_cmd",             cmd_zcl_cmd             },
     { "zcl_cmd_no_activity", cmd_zcl_cmd_no_activity },
     { "zcl_group_cmd",       cmd_zcl_group_cmd       },
