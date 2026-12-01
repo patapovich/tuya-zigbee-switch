@@ -14,6 +14,8 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
 
 ## Next
 
+## 1.2.0-7005a5d0 (2026-12-01), carries Open Dimmer 2.2.8
+
 - No firmware change. Two tests of the fork's own CI read the build workflow as `home-dimmer`
   has it and failed on the build branch after every build; they now take either.
 
