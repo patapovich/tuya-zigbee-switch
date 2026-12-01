@@ -13,18 +13,18 @@ files.
 
 | Board | Updates | Conversions | Forced |
 |---|---:|---:|---:|
-| ZDMS16-2 | 14 | 11 | 7 |
-| ZDMS16-1 (untested board) | 0 | 0 | 0 |
-| TS110E 2-gang | 0 | 0 | 0 |
-| TS110E 1-gang (experimental) | 0 | 0 | 0 |
-| TS110E klt 2-gang (experimental) | 0 | 0 | 0 |
-| TS110E klt 1-gang (experimental) | 0 | 0 | 0 |
+| ZDMS16-2 | 20 | 14 | 10 |
+| ZDMS16-1 (untested board) | 3 | 3 | 3 |
+| TS110E 2-gang | 3 | 3 | 4 |
+| TS110E 1-gang (experimental) | 3 | 3 | 3 |
+| TS110E klt 2-gang (experimental) | 3 | 3 | 3 |
+| TS110E klt 1-gang (experimental) | 3 | 3 | 3 |
 
 The TS110E 2-gang image is also the one the experimental 2-gang names get. A ZDMS16-2 on a
 build older than 1.2.0 downloads two images on its way to 1.2.0: the 1 MB flash map's
 transition build (a row of its own below), then the normal build.
 
-Counts as of 2026-12-01 08:05 UTC (the last change; checked every hour by `.github/workflows/ota-downloads.yml` on `main`, GitHub's counts lag a few minutes). History:
+Counts as of 2026-12-01 16:38 UTC (the last change; checked every hour by `.github/workflows/ota-downloads.yml` on `main`, GitHub's counts lag a few minutes). History:
 [history.csv](history.csv).
 
 ## Per build
@@ -35,8 +35,10 @@ ZDMS16-1: updates / conversions / forced, `-` for a build without its images.
 
 | Build | Released | Open Dimmer | Updates | Conversions | Forced | ZDMS16-1 |
 |---|---|---|---:|---:|---:|---:|
-| [1.2.0-03256f29](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.2.0-03256f29) | 2026-12-01 | 2.2.8 | 0 | 0 | 0 | 0 / 0 / 0 |
-| [1.2.0-ebfc1d3d](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.2.0-ebfc1d3d) (1 MB transition) | 2026-11-30 | 2.2.8 | 2 | 1 | 2 | - |
+| [1.2.0-7005a5d0](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.2.0-7005a5d0) | 2026-12-01 | 2.2.8 | 2 | 1 | 1 | 1 / 1 / 1 |
+| [1.2.0-d3c55d7b](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.2.0-d3c55d7b) | 2026-12-01 | 2.2.8 | 1 | 1 | 1 | 1 / 1 / 1 |
+| [1.2.0-03256f29](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.2.0-03256f29) | 2026-12-01 | 2.2.8 | 1 | 1 | 1 | 1 / 1 / 1 |
+| [1.2.0-ebfc1d3d](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.2.0-ebfc1d3d) (1 MB transition) | 2026-11-30 | 2.2.8 | 4 | 1 | 2 | - |
 | [1.1.3-d903f5ea](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.1.3-d903f5ea) | 2026-11-24 | 2.2.8 | 4 | 6 | 1 | - |
 | [1.1.3-d983b68a](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.1.3-d983b68a) | 2026-11-21 | 2.2.6 | 2 | 1 | 1 | - |
 | [1.1.3-09a180fa](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.1.3-09a180fa) | 2026-11-20 | 2.2.6 | 2 | 1 | 1 | - |
@@ -51,10 +53,18 @@ these.
 
 | Build | Released | Board | Updates | Conversions | Forced |
 |---|---|---|---:|---:|---:|
-| 1.2.0-03256f29 | 2026-12-01 | [TS110E 2-gang](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-3mpwqzuu-1.2.0-03256f29) | 0 | 0 | 0 |
-| | | [TS110E 1-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-1ch-1.2.0-03256f29) | 0 | 0 | 0 |
-| | | [TS110E klt 2-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-klt-1.2.0-03256f29) | 0 | 0 | 0 |
-| | | [TS110E klt 1-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-klt-1.2.0-03256f29) | 0 | 0 | 0 |
+| 1.2.0-7005a5d0 | 2026-12-01 | [TS110E 2-gang](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-3mpwqzuu-1.2.0-7005a5d0) | 1 | 1 | 1 |
+| | | [TS110E 1-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-1ch-1.2.0-7005a5d0) | 1 | 1 | 1 |
+| | | [TS110E klt 2-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-klt-1.2.0-7005a5d0) | 1 | 1 | 1 |
+| | | [TS110E klt 1-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-klt-1.2.0-7005a5d0) | 1 | 1 | 1 |
+| 1.2.0-d3c55d7b | 2026-12-01 | [TS110E 2-gang](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-3mpwqzuu-1.2.0-d3c55d7b) | 1 | 1 | 1 |
+| | | [TS110E 1-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-1ch-1.2.0-d3c55d7b) | 1 | 1 | 1 |
+| | | [TS110E klt 2-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-klt-1.2.0-d3c55d7b) | 1 | 1 | 1 |
+| | | [TS110E klt 1-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-klt-1.2.0-d3c55d7b) | 1 | 1 | 1 |
+| 1.2.0-03256f29 | 2026-12-01 | [TS110E 2-gang](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-3mpwqzuu-1.2.0-03256f29) | 1 | 1 | 2 |
+| | | [TS110E 1-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-1ch-1.2.0-03256f29) | 1 | 1 | 1 |
+| | | [TS110E klt 2-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-klt-1.2.0-03256f29) | 1 | 1 | 1 |
+| | | [TS110E klt 1-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-klt-1.2.0-03256f29) | 1 | 1 | 1 |
 
 ## Notes
 
