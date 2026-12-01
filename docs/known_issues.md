@@ -13,6 +13,7 @@
 - The ZDMS16-1 and the `fjms2pi9` names are untested but offered by the default index; other
   TS110E names are experimental ([ts110e.md](./ts110e.md#other-names-experimental))
 - Zigbee2MQTT only: ZHA gets on / off / level and three settings per channel, HOMEd nothing
+- Report dimmer problems in [open-dimmer's issues](https://github.com/patapovich/open-dimmer/issues), not in upstream's tracker
 
 ### Bugs
 

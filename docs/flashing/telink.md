@@ -51,8 +51,9 @@ Attach the wires to your UART as follows:
 
 > [!CAUTION]  
 > **Dimmers (ZDMS16-2 / ZDMS16-1, TS110E): first read the module's whole flash (1 MB) to a file
-> and keep it.** It holds the module's MAC address and radio calibration, and for the TS110E it
-> is the only way back to the stock firmware. Erasing the flash removes them. One way to read
+> and keep it.** It holds the module's MAC address and radio calibration, and it is the only sure
+> way back to the stock firmware (for the tested TS110E the only one: no stock image of it is
+> public). Erasing the flash removes them. One way to read
 > it over SWS: [open-dimmer tools/sws](https://github.com/patapovich/open-dimmer/tree/main/tools/sws).
 > The fork's dimmer images are in [`bin/` of its build branch](https://github.com/patapovich/tuya-zigbee-switch/tree/home-dimmer_build/bin),
 > not in upstream's.

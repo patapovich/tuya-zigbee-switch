@@ -11,7 +11,8 @@
 > ([ts110e.md](./docs/ts110e.md)). Their builds, converter and OTA index are on the branch
 > `home-dimmer_build`, not on upstream's main:
 > [updating.md](./docs/updating.md#dimmers-fork-builds). Changes per build:
-> [changelog_home_dimmer.md](./docs/changelog_home_dimmer.md).
+> [changelog_home_dimmer.md](./docs/changelog_home_dimmer.md). Problems with the dimmers:
+> [open-dimmer issues](https://github.com/patapovich/open-dimmer/issues), not upstream's tracker.
 
 Feature-rich custom firmware for Telink/Silabs Zigbee switches, modules, sockets
 

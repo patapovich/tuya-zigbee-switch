@@ -14,6 +14,20 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
 
 ## Next
 
+- No firmware change. The update warning of the experimental klt names (`_TZ3210_pagajpog`,
+  `_TZ3210_ngqk6jia`) no longer says a wired flash takes a unit back: the stock image is public,
+  but nobody has tried it.
+- supported_devices.md shows the tested ZDMS16-2 names and the tested TS110E as mostly supported
+  instead of in progress (the untested and experimental names stay in progress).
+- Docs: the TS110E page says where it differs from Open Dimmer's feature page (the fade and hold
+  times go to 60 s, `mcu_ramp`, the start boost's level and fade), warns about a large
+  `lamp_compensation` and lists `nwk_command_security` and the downlink hint point by point;
+  dimmer problems go to [open-dimmer's issues](https://github.com/patapovich/open-dimmer/issues)
+  (readme, known issues, the update guide); endpoints.md names Identify and Multistate Input on
+  the light endpoints; porting.md has the one-channel `HK` form and the `SW` token;
+  device_db_explained.md the fields of the untested and experimental boards; changelog_fw.md
+  files what was "Upcoming" under 1.2.0.
+
 ## 1.2.0-03256f29 (2026-12-01), carries Open Dimmer 2.2.8
 
 - The ZDMS16-2 build moves to the Telink SDK's 1 MB flash map: its slot is 256 KB (0x40000)

@@ -893,8 +893,8 @@ MODULE_AVATTO_ZDMS16_2:
   # move a unit from the 512 KB map to the 1 MB map with its NV.
   transition_image_types: [47120, 47121]
   build: yes
-  status: in_progress
-  info: Dimming by the secondary MCU. Reconfigure the device in Z2M after the update from stock
+  status: mostly_supported
+  info: Dimming by the secondary MCU (Open Dimmer). After the update from stock, Interview and then Reconfigure the device in Z2M
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_AVATTO_ZDMS16_2_TZE204:
@@ -951,8 +951,8 @@ MODULE_AVATTO_ZDMS16_2_TZE204:
   flash_map: 1M
   transition_image_types: [47120, 47121]
   build: no
-  status: in_progress
-  info: Dimming by the secondary MCU. Reconfigure the device in Z2M after the update from stock
+  status: mostly_supported
+  info: Dimming by the secondary MCU (Open Dimmer). After the update from stock, Interview and then Reconfigure the device in Z2M
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_AVATTO_ZDMS16_2_O9GYSZW2:
@@ -1011,8 +1011,8 @@ MODULE_AVATTO_ZDMS16_2_O9GYSZW2:
   flash_map: 1M
   transition_image_types: [47120, 47121]
   build: no
-  status: in_progress
-  info: Dimming by the secondary MCU. Reconfigure the device in Z2M after the update from stock
+  status: mostly_supported
+  info: Dimming by the secondary MCU (Open Dimmer). After the update from stock, Interview and then Reconfigure the device in Z2M
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/387
   store: https://www.aliexpress.com/item/1005006832261783.html
 MODULE_AVATTO_ZDMS16_2_FJMS2PI9:
@@ -1194,7 +1194,7 @@ MODULE_TUYA_TS110E_3MPWQZUU:
   stock_image_type: 54179
   firmware_image_type: 47122
   build: yes
-  status: in_progress
+  status: mostly_supported
   info: Dimming by the factory MCU, fades, wall switches and button by the module (docs/ts110e.md). After the update from stock, Interview and then Reconfigure the device in Z2M
   threads: https://github.com/romasku/tuya-zigbee-switch/issues/313
   store: null

@@ -148,8 +148,8 @@ EXPERIMENTAL_OWN_IMAGE_RELEASE_NOTES = (
 EXPERIMENTAL_KLT_RELEASE_NOTES = (
     "EXPERIMENTAL and UNTESTED: this image has never run on a unit. Its pins and level frames "
     "are read from this model's public stock firmware; the dimming MCU has not been seen, and "
-    "no unit has been converted. The conversion is one-way by OTA (the stock image is public: a "
-    "wired flash can take a unit back); the light may stay dark or flicker. Read first: "
+    "no unit has been converted. The conversion is one-way by OTA (the stock image is public, but "
+    "a wired flash back has not been tried); the light may stay dark or flicker. Read first: "
     "https://github.com/patapovich/tuya-zigbee-switch/blob/home-dimmer/docs/ts110e.md#klt-names-experimental"
 )
 

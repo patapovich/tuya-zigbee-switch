@@ -40,7 +40,7 @@ then, on the `dimmer_only` builds, one endpoint per wall switch:
 
 | Endpoint | Clusters | Description |
 |----------|----------|-------------|
-| 1 .. n | On/Off, Level Control, Ballast Configuration, On/Off Switch Configuration, Scenes, Groups (servers) | The lights: bind a remote or another switch to them, or add them to a group. Endpoint 1 also has the Basic cluster with the module's settings |
+| 1 .. n | On/Off, Level Control, Ballast Configuration, On/Off Switch Configuration, Scenes, Groups, Identify, Multistate Input (the wall switch gestures; servers) | The lights: bind a remote or another switch to them, or add them to a group. Endpoint 1 also has the Basic cluster with the module's settings |
 | n+1 .. 2n | On/Off, Level Control, Scenes (clients) | The wall switch of light 1 .. n: the Bind source for the lights and groups that follow it (`bind_mode`) |
 
 For example, to have a 2-gang dimmer's first wall switch also switch a group of bulbs, bind endpoint 3

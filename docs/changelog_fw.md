@@ -10,6 +10,10 @@ Please describe what you are working on, under ## Upcoming
 
 ## Upcoming
 
+## 1.2.0
+
+_This fork's release (branch `home-dimmer`); upstream's newest is 1.1.3._
+
 - **Secondary MCU** (Tuya MCU protocol over UART) for boards where a second microcontroller
   does the switching or dimming: relays, touch keys, dimmers, power-on behaviour, datapoints
   written at boot. Config tokens are listed in [porting.md](contribute/porting.md#secondary-mcu)

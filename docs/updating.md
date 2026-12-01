@@ -121,8 +121,10 @@ What to know before you start:
 - **The module needs 1 MB of flash.** Every ZDMS16-2 seen so far has it. On a 512 KB module the
   first update does not start up, and only a wired flash brings the module back. To check before
   you start: read attribute `65365` (0xff55) of `genBasic`, endpoint 1, as described below for
-  `65376`. The third byte must be `20` (0x14, 1 MB), as in `[2,0,20,...]`. With `19` (0x13,
-  512 KB) do not update, and please open an issue.
+  `65376`. The third byte must be `20` (0x14, 1 MB), as in `[1,0,20,...]`. With `19` (0x13,
+  512 KB) do not update, and please
+  [open an issue](https://github.com/patapovich/open-dimmer/issues). The attribute came with
+  1.1.3-d903f5ea: an older build cannot answer the read, and there is no check on it.
 - **Do not skip the transition build** by setting the new image type with an `i47123` token in
   `device_config`: the 1.2.0 image then starts empty, without the network and the settings.
 - **Do the second update soon.** The transition build is only the step between: it has no
@@ -149,7 +151,7 @@ What to know before you start:
 - **Open Dimmer 2.2.8 needs the dimming MCU's bootloader v3.** A module whose MCU was installed
   with a build before 1.1.3-d903f5ea has v2 and keeps its Open Dimmer version until the
   `update_bootloader` job has run (after the second update, over the two wires):
-  [Open Dimmer, Updates](https://github.com/patapovich/open-dimmer/blob/main/docs/INSTALL.md#updates).
+  [Open Dimmer, bootloader v3](https://github.com/patapovich/open-dimmer/blob/main/docs/UPDATING.md#bootloader-v3-for-228).
 
 What was tested before 1.2.0 went out, and what was not:
 
