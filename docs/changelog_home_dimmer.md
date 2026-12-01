@@ -14,6 +14,8 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
 
 ## Next
 
+## 1.2.0-03256f29 (2026-12-01), carries Open Dimmer 2.2.8
+
 - The ZDMS16-2 build moves to the Telink SDK's 1 MB flash map: its slot is 256 KB (0x40000)
   instead of 208 KB (0x34000). As long as every build also makes its `-from_tuya` file (capped at
   0x37000, 220 KB) that is the build's limit: about 9 KB of room today (with the entries below
