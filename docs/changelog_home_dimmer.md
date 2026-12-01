@@ -14,6 +14,9 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
 
 ## Next
 
+- Docs: the TS110E pages no longer describe updating from builds before 1.2.0 (none was
+  published); ts110e.md says how a later update goes.
+
 ## 1.2.0-7005a5d0 (2026-12-01), carries Open Dimmer 2.2.8
 
 - No firmware change. Two tests of the fork's own CI read the build workflow as `home-dimmer`

@@ -87,7 +87,7 @@ This page describes **converting** and **updating** supported devices **wireless
 7. **Check** for updates (blue cloud button) 
 8. **Start** the update (red download button) 
 9. **Re-download** the custom [# Quirks / Converters / Extensions](#quirks--converters--extensions) and restart ZHA / Z2M  
-  (TS110E: before the update, see [ts110e.md](./ts110e.md#updating-a-unit-that-runs-an-earlier-build))
+  (TS110E: before the update, see [ts110e.md](./ts110e.md#later-updates))
 10. **Interview** the device **`i`**  
 ⤷ option missing from ZHA, remove and re-pair if needed  
 (updates endpoints, clusters and identifiers)

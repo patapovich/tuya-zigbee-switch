@@ -973,7 +973,7 @@ MODULE_AVATTO_ZDMS16_2_O9GYSZW2:
   # Same board as MODULE_AVATTO_ZDMS16_2, other stock manufacturer name: its factory
   # MCU is not read-protected (RDP 0; the SWD install erases its pages itself) and
   # has no MCU OTA. Converted and Open Dimmer installed on one unit (open-dimmer
-  # docs/variant-tze204-o9gyszw2.md). SWD3D7 and the same config as the other
+  # docs/HARDWARE.md). SWD3D7 and the same config as the other
   # two (the converter keeps the definitions identical).
   config_str: jtbgusdc;TS0601-ZDMS16-2;DM2;M;SWD3D7;
   # Carries the Open Dimmer firmware (PY32) and updates an MCU that runs an older

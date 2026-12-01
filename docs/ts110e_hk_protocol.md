@@ -170,23 +170,6 @@ copy until the NV sector is next compacted, then its defaults). So item 67 stays
 reads after a downgrade, and a unit without item 73 boosts as before (100 %, no fade); none is written until one of
 them changes.
 
-## Updating a unit that runs an earlier build
-
-- Converter first: put the regenerated external converter into Zigbee2MQTT and restart it before the OTA
-  (or with it), then Reconfigure after the OTA. With an older converter the device's `power_on_behavior` goes to
-  endpoint 1 only, which this firmware takes as L1's (DP 103) and no longer as DP 14 for both channels.
-- `start_boost_level` / `start_boost_fade` are new: 100 % and 0 s, the boost as before, until they are set. They
-  show a value after the Reconfigure (the converter reads them on their own: a build before them refuses that read).
-- The wall switch presses of a network reset count from the update on, with the `multi_press_reset_count` the
-  unit holds (default 10, stored but unused before): set it first (0: never) and read it back.
-- Check on a spare unit, as the stub cannot (contact bounce): a toggle and a state switch count one closure per
-  closing (N changes, N / 2 closures; the 50 ms debounce), none twice before the count is reached.
-- The fades and the momentary switch change to Open Dimmer's (changelog): an off is slower at its end, a tap
-  from dark lights at the press, a quick second tap goes to full (`double_tap_full` off for the old toggles), a
-  hold from off waits 0.7 s at the minimum (`long_press_from_off`), a lit hold learns its way. A state switch
-  closed at a power-up turns its channel on whatever the power-on setting; the OTA itself (a reset of the module
-  alone) leaves every light as it was, whatever its state switch shows. `hold_time` still covers min..max.
-
 ## To check on hardware
 
 None of this can be seen in the stub; each item says what the firmware assumes now. The board is not
