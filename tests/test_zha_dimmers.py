@@ -19,6 +19,7 @@ bound the cluster and set its reporting is checked, that the firmware then
 sends is not."""
 
 import logging
+import re
 import subprocess
 
 import pytest
@@ -52,9 +53,28 @@ CHANNEL = {
     "select": set(),
     "switch": set(),
     "sensor": set(),
+    "binary_sensor": set(),
 }
 # And once for the module: the quirk's setting on its first endpoint, ZHA's link sensors.
 MODULE = {"number": {"multi_press_reset_count"}, "sensor": {"rssi", "lqi"}}
+# And on a module with Open Dimmer's dimming MCU (the AVATTO ZDMS16): its readings (as the
+# converter's mcu_version, mcu_firmware, mcu_build and health report) and the two-wire link's
+# status and controls (mcu_flasher).
+OPEN_DIMMER_MODULE = {
+    "sensor": {"mcu_version", "mcu_firmware", "mcu_build", "mcu_uptime", "mcu_reset_cause",
+               "mcu_zero_cross_losses", "mcu_uart_rx_losses", "mcu_temperature", "mcu_flasher_status"},
+    "binary_sensor": {"mcu_settings_ring_moved"},
+    "select": {"mcu_flasher", "mcu_flasher_confirm"},
+}
+# Attributes the quirk keeps in ZHA's cache, not the firmware's (OpenDimmerBasicCluster).
+QUIRKS_OWN = {
+    (BASIC, 0xffa0): "mcu_firmware: worked out from the version and the flasher's status",
+    (BASIC, 0xffa1): "the job chosen for confirmation, written to the module as its name (0xff52)",
+}
+# Commands, not settings: a write starts a job of the two-wire link (or confirms one).
+COMMANDS = {"mcu_flasher", "mcu_flasher_confirm"}
+MCU_VERSION, MCU_HEALTH, MCU_FLASHER_STATUS, MCU_FLASHER, MCU_FLASHER_CONFIRM, MCU_BUILD = (
+    0xff12, 0xff48, 0xff50, 0xff51, 0xff52, 0xff5f)
 
 # The quirk's entities of a channel, as dimmer_<name>_<endpoint>: the names of the
 # Zigbee2MQTT converter's settings (the two remote settings are one list here).
@@ -287,16 +307,23 @@ def test_each_channel_is_a_light_and_no_other_endpoint_is(zha):
 def test_what_zha_shows_for_the_module(zha):
     shown = {platform: sorted(entity.translation_key for entity in zha.entities(platform))
              for platform in CHANNEL}
+    module = {platform: MODULE.get(platform, set())
+              | (set() if virtual_mcu(zha.board) else OPEN_DIMMER_MODULE.get(platform, set()))
+              for platform in CHANNEL}
     expected = {
         platform: sorted([key for _ in channels(zha) for key in keys]
-                         + list(MODULE.get(platform, ())) + list(expected_of_the_quirk(zha, platform)))
+                         + list(module[platform]) + list(expected_of_the_quirk(zha, platform)))
         for platform, keys in CHANNEL.items()}
     assert shown == expected
 
 
 def test_every_setting_of_the_quirk_is_an_attribute_of_the_firmware(zha):
+    """Or one the quirk keeps itself (QUIRKS_OWN), which the firmware must then not have."""
     for key, (setting, (endpoint, cluster, attribute)) in quirk_settings(zha).items():
-        assert attribute in zha.layout[endpoint].server[cluster], key
+        if (cluster, attribute) in QUIRKS_OWN:
+            assert attribute not in zha.layout[endpoint].server[cluster], key
+        else:
+            assert attribute in zha.layout[endpoint].server[cluster], key
         shown = [entity for entity in zha.entities(str(setting.entity_platform.value))
                  if entity.translation_key == key]
         assert len(shown) == 1, key
@@ -323,7 +350,8 @@ def test_every_setting_of_a_channel_in_the_firmware_is_one_in_zha(zha):
 def test_no_setting_shows_twice(zha):
     """As min and max level did: the quirk had a number for each, and so has ZHA."""
     seen = {}
-    for entity in (entity for platform in SETTINGS for entity in zha.entities(platform)):
+    for entity in (entity for platform in SETTINGS for entity in zha.entities(platform)
+                   if entity.translation_key not in COMMANDS):
         seen.setdefault(backing(zha, entity), []).append(entity.translation_key)
     assert {where: keys for where, keys in seen.items() if len(keys) > 1} == {}
     assert zha.bridge.refused("write") == []
@@ -371,9 +399,12 @@ def test_an_unset_fade_time_shows_as_the_modules_own_two_seconds(zha):
 
 def test_every_option_of_a_select_reaches_the_firmware(zha):
     """Every option of every list: the firmware then has a value of that option's own, and for
-    a list of the quirk the one the firmware knows the option by (OPTIONS)."""
+    a list of the quirk the one the firmware knows the option by (OPTIONS). Not the flasher's
+    lists: they start jobs (test_a_flasher_job_that_writes_runs_only_after_its_confirmation)."""
     settings = quirk_settings(zha)
     for entity in zha.entities("select"):
+        if entity.translation_key in COMMANDS:
+            continue
         where = backing(zha, entity)
         first = entity.current_option
         values = {}
@@ -518,6 +549,114 @@ def test_a_light_switches_and_dims_its_channel(zha):
         zha.run(light.async_turn_off())
     assert [frame for frame in zha.bridge.frames if frame.cluster in (ON_OFF, LEVEL_CONTROL)
             and frame.kind == "command" and frame.status != foundation.Status.SUCCESS] == []
+
+
+def open_dimmer_board(zha) -> None:
+    if virtual_mcu(zha.board):
+        pytest.skip("the TS110E's dimming MCU keeps its factory firmware: no readings, no two-wire link")
+
+
+def reading(zha, key: str, platform: str = "sensor"):
+    entity = zha.entity(platform, key, by="translation_key")
+    return entity.is_on if platform == "binary_sensor" else entity.native_value
+
+
+def test_the_dimming_mcu_shows_in_zha(zha):
+    """Open Dimmer 2.2.8 (the model) told the module its version and build at its first
+    contact: ZHA reads them at its start, and the quirk names the firmware from the version.
+    ZHA binds the Basic cluster, to which the module sends them when they change, and asks a
+    report of the version's changes, nothing more. The quirk's own attributes and the job
+    register (0 again at once in the module) are never read from the module."""
+    open_dimmer_board(zha)
+    assert zha.firmware.read_zigbee_attr(1, BASIC, MCU_VERSION) == "2.2.8 own"
+    assert (reading(zha, "mcu_version"), reading(zha, "mcu_firmware"), reading(zha, "mcu_build")) == \
+        ("2.2.8", "Open Dimmer", LAMP_COMP_BUILD)
+    assert (1, BASIC) in zha.bridge.binds
+    assert [frame.attributes for frame in zha.bridge.frames if frame.kind == "report" and frame.cluster == BASIC
+            ] == [((MCU_VERSION, foundation.Status.SUCCESS),)]
+    read = {attribute for frame in zha.bridge.frames if frame.kind == "read" and frame.cluster == BASIC
+            for attribute, _ in frame.attributes}
+    assert {MCU_VERSION, MCU_HEALTH, MCU_FLASHER_STATUS, MCU_BUILD} <= read
+    assert read & ({MCU_FLASHER} | {attribute for _, attribute in QUIRKS_OWN}) == set()
+    # Before Open Dimmer's first health report: nothing (as the converter).
+    assert [reading(zha, key) for key in ("mcu_uptime", "mcu_reset_cause", "mcu_temperature")] == [None] * 3
+
+
+def test_open_dimmers_health_report_shows_in_zha(zha):
+    """The model's health report (DPs 130..139) goes into Basic 0xff48 in the module; its
+    report reaches ZHA, which shows it in the converter's words and units."""
+    open_dimmer_board(zha)
+    chip = CHIPS[zha.proc]
+    chip.send(chip.health(uptime_min=125, reset=0x18, zc_losses=3, uart_losses=2, temperature=-5))
+    chip.serve(300)
+    zha.report(1, BASIC, MCU_HEALTH)
+    assert [reading(zha, key) for key in ("mcu_uptime", "mcu_reset_cause", "mcu_zero_cross_losses",
+                                          "mcu_uart_rx_losses", "mcu_temperature")] == \
+        [125, "software,power", 3, 2, -5]
+    assert reading(zha, "mcu_settings_ring_moved", "binary_sensor") is False
+    temperature = zha.entity("sensor", "mcu_temperature", by="translation_key")
+    uptime = zha.entity("sensor", "mcu_uptime", by="translation_key")
+    assert (temperature.native_unit_of_measurement, uptime.native_unit_of_measurement) == ("\u00b0C", "min")
+
+
+def flasher_job(zha, option: str) -> str:
+    """Choose a job in MCU flasher; the status ZHA shows when it has ended."""
+    zha.run(zha.entity("select", "mcu_flasher", by="translation_key").async_select_option(option))
+    for _ in range(100):
+        zha.firmware.step_time(100)
+        if bytes.fromhex(zha.firmware.read_zigbee_attr(1, BASIC, MCU_FLASHER_STATUS))[1] != 1:
+            break
+    zha.settle()
+    zha.report(1, BASIC, MCU_FLASHER_STATUS)
+    return reading(zha, "mcu_flasher_status")
+
+
+def test_a_flasher_job_that_writes_runs_only_after_its_confirmation(zha):
+    """As in Zigbee2MQTT: the module runs update_bootloader (and install) only when its name
+    was written to 0xff52 within 60 s, which MCU flasher confirm does. Without it the job is
+    refused (error 7); with it the job runs, and ends here at the attach, as the model has
+    no two-wire target behind the module (SWD_TARGET_CONNECT=0). A survey needs no
+    confirmation. The controls and the status are hidden at first, as in the converter."""
+    open_dimmer_board(zha)
+    for key, platform in (("mcu_flasher", "select"), ("mcu_flasher_confirm", "select"),
+                          ("mcu_flasher_status", "sensor")):
+        assert zha.entity(platform, key, by="translation_key").entity_registry_enabled_default is False, key
+    confirm = zha.entity("select", "mcu_flasher_confirm", by="translation_key")
+    assert confirm.current_option is None
+    assert flasher_job(zha, "Update bootloader") == \
+        "idle job 0; error: not confirmed: choose the job in MCU flasher confirm first (valid 60 s)"
+
+    zha.run(confirm.async_select_option("Update bootloader"))
+    assert zha.firmware.read_zigbee_attr(1, BASIC, MCU_FLASHER_CONFIRM) == "update_bootloader"
+    assert confirm.current_option == "Update bootloader"
+    assert flasher_job(zha, "Update bootloader").startswith(
+        "failed update_bootloader; error: no answer (wires? power?)")
+    assert flasher_job(zha, "Survey dp").startswith("failed survey_dp; error: no answer (wires? power?)")
+    assert zha.bridge.refused("write") == []
+    assert [frame.attributes for frame in zha.bridge.frames if frame.kind == "write" and frame.cluster == BASIC] == [
+        ((MCU_FLASHER, foundation.Status.SUCCESS),), ((MCU_FLASHER_CONFIRM, foundation.Status.SUCCESS),),
+        ((MCU_FLASHER, foundation.Status.SUCCESS),), ((MCU_FLASHER, foundation.Status.SUCCESS),)]
+
+
+def test_each_job_of_the_list_is_the_converters_and_the_firmwares(zha):
+    """The list is the converter's (names and numbers), whose numbers are the module's
+    (src/zigbee/mcu_flasher.h, less "none" and the debug builds' dump); the confirmation
+    offers the jobs that write, whose names the module compares."""
+    open_dimmer_board(zha)
+    header = (zh.ROOT / "src" / "zigbee" / "mcu_flasher.h").read_text()
+    firmware_jobs = {int(value, 0) for value in
+                     re.findall(r"#define MCU_FLASHER_JOB_\w+\s+(0x[0-9A-Fa-f]+|\d+)", header)}
+    template = (zh.ROOT / "helper_scripts" / "templates" / "switch_custom.js.jinja").read_text()
+    converter_jobs = {name: int(value, 0) for name, value in re.findall(
+        r"(\w+): (0x[0-9a-f]+|\d+)", re.search(r"const jobs = \{([^}]*)\}", template).group(1))}
+    cluster = zha.module.device.endpoints[1].in_clusters[BASIC]
+    jobs = {member.name.lower(): int(member) for member in cluster.find_attribute("mcu_flasher").type}
+    assert jobs == converter_jobs
+    assert set(jobs.values()) == firmware_jobs - {0, 6}
+    confirm = {member.name.lower(): int(member) for member in cluster.find_attribute("mcu_flasher_confirm_job").type}
+    assert confirm == {name: jobs[name] for name in ("update_bootloader", "update_bootloader_force", "install")}
+    assert zha.entity("select", "mcu_flasher", by="translation_key").options == [
+        name.replace("_", " ").capitalize() for name in converter_jobs]
 
 
 def test_the_firmware_has_every_attribute_zha_asks_a_report_of(zha):

@@ -134,10 +134,6 @@ What to know before you start:
 - A module that runs the **stock firmware** is converted with one update, as before
   ([Conversion](#conversion)).
 - The **TS110E** dimmer module keeps its layout: one update, as always.
-- **Open Dimmer 2.2.8 needs the dimming MCU's bootloader v3.** A module whose Open Dimmer was
-  installed by a build before 1.1.3-d903f5ea has v2 and keeps its Open Dimmer version until the
-  `update_bootloader` job has run (after the second update, over the two wires):
-  [Open Dimmer, bootloader v3](https://github.com/patapovich/open-dimmer/blob/main/docs/UPDATING.md#bootloader-v3-for-228).
 
 The steps:
 
@@ -207,8 +203,7 @@ What was tested before 1.2.0 went out, and what was not:
   pairing's link key has so far been confirmed only on builds before 1.2.0: if a converted
   module is still missing ~10 minutes after the transfer, Permit join.
 - **The dimming MCU's install over the two wires** on 1.2.0: on a read-protected MCU with a
-  stand-in for the stock firmware (a read-protected MCU's stock firmware cannot be copied), and
-  the bootloader update from v2 to v3 with the public build's own v2 and Open Dimmer 2.2.6.
+  stand-in for the stock firmware (a read-protected MCU's stock firmware cannot be copied).
 - **A sleepy remote joining through** a module on 1.2.0.
 - **Not tested:**
   - A conversion of an untested name (ZDMS16-1 and `fjms2pi9`: offered by the default index,
@@ -438,6 +433,7 @@ hardware with it only. Under ZHA, with the quirk file of the
 | A channel's settings, the quirk's | Those Zigbee2MQTT has, each with the channel's number: start-up behaviour (off, on, previous), wall switch type and mode, fast press, long press from off, double tap to full, dimming curve, fade on and fade off time with their slow zones, hold time, brightness fade time, on level from the wall switch, set brightness while off, auto-off countdown, start boost, lamp compensation, bound remote like the wall switch, bound lights (the bind mode), double and triple press to bound lights and, with two channels, follow with its on and off level. On the TS110E also the start boost's level and fade and the dimming MCU's ramp |
 | Wall switch gestures | An event (`zha_event`) per gesture: its command is `single`, `double`, `triple`, `hold`, `release` or `press`, with the channel's endpoint. ZHA offers them as device triggers (first / second button), and a sensor per channel shows the last one |
 | Once for the module | Multi-press reset count, firmware update, identify |
+| Once for an AVATTO ZDMS16 | The dimming MCU's version, firmware (Open Dimmer or the stock one; also an Open Dimmer install that runs, failed or waits for a power cycle), build and Open Dimmer's health report (uptime, reset cause, zero-cross and UART losses, temperature, settings relocated), as Zigbee2MQTT's diagnostics. Hidden at first, as in Zigbee2MQTT: the two-wire link's job list **MCU flasher**, its **MCU flasher confirm** and **MCU flasher status** |
 
 What a setting does: [Open Dimmer's features](https://github.com/patapovich/open-dimmer/blob/main/docs/FEATURES.md)
 for the AVATTO boards, [ts110e.md](ts110e.md) for the TS110E.
@@ -451,13 +447,15 @@ Unlike in Zigbee2MQTT:
   firmware, the ones Open Dimmer keeps do nothing (Zigbee2MQTT hides them there)
 - After a new quirk file: restart Home Assistant, then use Reconfigure on the device's page.
   ZHA binds the gestures' cluster only then, and no gesture event comes before it
+- The MCU flasher's controls are shown by enabling the three entities on the device's page
+  (Zigbee2MQTT: its device option `mcu_flasher`). A job that writes (`install`,
+  `update_bootloader`) runs when it was first chosen in **MCU flasher confirm**, within 60 s
+  (Zigbee2MQTT: its name written to `mcu_flasher_confirm`). Open Dimmer's install needs none of
+  them: the module does it by itself at the first power-up with the two wires in place
 
 Not under ZHA:
 
-- `mcu_flasher`, the install and update of Open Dimmer on the dimming MCU: that takes
-  Zigbee2MQTT or an SWD programmer
 - the custom dimming curve's table (the curve `Custom` can be chosen, its points cannot be set)
-- the dimming MCU's version, build and health readings
 - the warning the Zigbee2MQTT converter shows for an untested name
 - a new interview after a conversion: remove the module and pair it again
 
@@ -465,7 +463,9 @@ How this was checked: `tests/test_zha_dimmers.py` puts ZHA itself (the versions 
 Assistant 2026.11, and the newest) in front of the firmware built for a PC, for each dimmer
 build, with a model of Open Dimmer 2.2.8 behind the AVATTO builds. Every setting is read and
 changed through ZHA and compared with the firmware's attribute and, on the AVATTO builds, with
-what the dimming MCU got; a wall switch gesture is followed to its event. Not on hardware:
+what the dimming MCU got; a wall switch gesture is followed to its event; the dimming MCU's
+readings and a confirmed flasher job go from the firmware to ZHA, and `tests/test_zha_mcu.py`
+holds their texts to Zigbee2MQTT's. Not on hardware:
 nobody has paired a dimmer with ZHA yet, so pairing, the update over the air and whether the
 reports arrive are untested there. Reports are welcome in
 [open-dimmer's issues](https://github.com/patapovich/open-dimmer/issues).

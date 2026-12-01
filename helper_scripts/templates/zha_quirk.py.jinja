@@ -1,4 +1,6 @@
+import re
 import time
+from decimal import ROUND_HALF_UP, Decimal
 from enum import IntEnum
 from typing import Final
 
@@ -406,15 +408,322 @@ class DimmerMultistateInputCluster(CustomMultistateInputCluster):
         self.listener_event(ZHA_SEND_EVENT, name, {"value": value})
 
 
+# --- The dimming MCU of an AVATTO ZDMS16: its readings and the two-wire link ----------------
+# As the Zigbee2MQTT converter's mcu_version, mcu_firmware, mcu_build, the health report and
+# mcu_flasher (helper_scripts/templates/switch_custom.js.jinja); tests/test_zha_mcu.py holds
+# the two to the same texts.
+
+MCU_VERSION, MCU_HEALTH, MCU_FLASHER_STATUS = 0xff12, 0xff48, 0xff50
+MCU_FLASHER, MCU_FLASHER_CONFIRM, MCU_BUILD = 0xff51, 0xff52, 0xff5f
+# The quirk's own: kept in ZHA's attribute cache, never read from or written to the module
+# (OpenDimmerBasicCluster answers them itself).
+MCU_FIRMWARE, MCU_FLASHER_CONFIRM_JOB = 0xffa0, 0xffa1
+UINT8 = getattr(getattr(foundation, "DataTypeId", None), "uint8", None)
+
+
+def mcu_attr(attr_id, attr_type):
+    """A read-only attribute the module reports to the Basic cluster's bindings."""
+    return ZCLAttributeDef(id=attr_id, type=attr_type, access="rp", is_manufacturer_specific=False)
+
+
+class DimmerFlasherJob(t.enum8):
+    """A job of the module's two-wire (SWD) link to the dimming MCU (Basic 0xff51, a uint8 in
+    the firmware: src/zigbee/mcu_flasher.h). The ones that write run only when their name was
+    chosen in DimmerFlasherConfirm within the last 60 s."""
+    Survey_dp = 0x01
+    Survey_full = 0x02
+    Update_bootloader = 0x03
+    Update_bootloader_force = 0x04
+    Install = 0x05
+    Abort = 0xFF
+
+
+class DimmerFlasherConfirm(t.enum8):
+    """The jobs that write, for their confirmation: Basic 0xff52 takes the job's name."""
+    Update_bootloader = 0x03
+    Update_bootloader_force = 0x04
+    Install = 0x05
+
+
+FLASHER_JOB_NAMES = {0x01: "survey_dp", 0x02: "survey_full", 0x03: "update_bootloader",
+                     0x04: "update_bootloader_force", 0x05: "install", 0x06: "dump", 0xFF: "abort"}
+FLASHER_STATES = ("idle", "running", "done", "failed", "aborted", "armed")
+FLASHER_ERRORS = (
+    "", "SWCLK held low (power-cycle the module, then try again)", "no answer (wires? power?)",
+    "not the expected PY32F002A", "SWD transfer failed", "busy", "unknown job",
+    "not confirmed: choose the job in MCU flasher confirm first (valid 60 s)",
+    "read-protected, unexpected option bytes or the bootloader write-protected",
+    "the MCU did not stop", "flash error (unlock, write protection or timeout)",
+    "the bootloader's checksum was wrong after writing it twice: the MCU stays stopped, its outputs off",
+    "Open Dimmer is there already (install takes a factory MCU: any without Open Dimmer's bootloader or app)",
+    "the option bytes did not read back as written (not loaded; try again)",
+    "no attach in the armed power-ups",
+    "after the option reload not unprotected and erased",
+    "kept: the MCU may be without firmware, so its install stays armed (it goes on at the next power-up; abort drops it once the MCU answers)",
+)
+STATE_MAX = 255     # Home Assistant refuses a longer state
+
+
+def seconds_text(ms):
+    """ms as seconds with one decimal, rounded as JavaScript's toFixed(1) does."""
+    return str(Decimal(ms / 1000).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+
+
+def flasher_status_text(raw):
+    """Basic 0xff50 (mcu_flasher_status_t, format 2: 47 bytes) in words; None for anything else."""
+    b = bytes(raw or b"")
+    if len(b) < 47 or b[0] != 2:
+        return None
+    u16 = lambda i: int.from_bytes(b[i:i + 2], "little")
+    u32 = lambda i: int.from_bytes(b[i:i + 4], "little")
+    hx = lambda v: f"0x{v:08X}"
+    state = FLASHER_STATES[b[1]] if b[1] < len(FLASHER_STATES) else f"state {b[1]}"
+    parts = [f"{state} {FLASHER_JOB_NAMES.get(b[2], f'job {b[2]}')}"]
+    if b[1] == 1:
+        parts.append(f"writing page {b[46] or 32}/32" if b[3] == 11 else
+                     "serving reads (abort ends the dump and restarts the MCU)" if b[2] == 6 and b[3] == 21
+                     else f"step {b[3]}")
+    if b[1] == 5:       # page 255: an install past its option bytes, taken up at every power-up
+        left = "the install goes on at every power-up" if b[46] == 255 else f"{b[46]} power-ups left"
+        parts.append(f"power-cycle the module now ({left})"
+                     + (f"; last attach stopped at step {b[3]}" if b[4] and b[4] != 16 else ""))
+    if b[4]:
+        error = FLASHER_ERRORS[b[4]] if b[4] < len(FLASHER_ERRORS) else str(b[4])
+        parts.append(f"error: {error}" + (f" (SWD {b[5]})" if b[5] else ""))
+    if u32(8):
+        parts.append(f"DPIDR {hx(u32(8))}")
+    if u32(16):
+        parts.append(f"CPUID {hx(u32(16))}, IDCODE {hx(u32(20))}, AP {hx(u32(12))}")
+    if u32(24):
+        rdp = 0 if b[24] == 0xAA else 2 if b[24] == 0xCC else 1
+        parts.append(f"OPTR {hx(u32(24))} (RDP {rdp}), WRPR {hx(u16(28))}, option bytes CRC {hx(u32(32))}")
+    if u32(36):
+        parts.append(f"ROM CRC {hx(u32(36))}")
+    if u32(40):
+        parts.append(f"{'flash (32 KB) CRC' if b[2] == 6 else 'sector 0 CRC'} {hx(u32(40))}")
+    if b[6]:
+        parts.append(f"bootloader v{b[6]}")
+    if b[7]:
+        parts.append(f"app {b[7] >> 6}.{(b[7] >> 4) & 3}.{b[7] & 15} build {u16(30)}")
+    elif b[2] in (5, 6) and u16(30):
+        parts.append(f"attached {u16(30)} ms after the module's start")
+    if b[1] >= 2:
+        parts.append(f"{seconds_text(u16(44))} s")
+    return "; ".join(parts)
+
+
+def flasher_status(raw):
+    """flasher_status_text, cut to what Home Assistant takes as a state."""
+    text = flasher_status_text(raw)
+    return text if text is None or len(text) <= STATE_MAX else text[:STATE_MAX - 1] + "\u2026"
+
+
+def shown_mcu_version(value):
+    """Basic 0xff12 as mcu_version shows it: "x.y.z" ("x.y.z own" is the module's mark of Open
+    Dimmer); None for the "" or "0.0.0" it answers before the dimming MCU has told it."""
+    text = str(value)
+    if not re.fullmatch(r"\d+\.\d+\.\d+( own)?", text) or text.startswith("0.0.0"):
+        return None
+    return text[:-4] if text.endswith(" own") else text
+
+
+MCU_INSTALL_NOTES = {1: "installing Open Dimmer",
+                     3: "Open Dimmer install failed (the MCU flasher status tells why)",
+                     5: "power-cycle the module to install Open Dimmer"}
+
+
+def mcu_install_note(status):
+    """An Open Dimmer install that runs, failed or waits for a power cycle, from Basic 0xff50."""
+    b = bytes(status or b"")
+    if len(b) < 47 or b[0] != 2 or b[2] != 5:
+        return None
+    return MCU_INSTALL_NOTES.get(b[1])
+
+
+def mcu_firmware(version, status, kept):
+    """Which firmware the dimming MCU runs, as mcu_firmware of the converter: Open Dimmer when
+    the module has identified it, else the factory one; while not Open Dimmer also an install
+    that runs, failed or waits for a power cycle. Open Dimmer is sticky: a bare 2.x or later
+    (a lost identity answer) does not undo it. kept: what was shown before. None: no change."""
+    note = mcu_install_note(status)
+    shown = shown_mcu_version(version)
+    if shown is not None:
+        own = str(version).endswith(" own") or (int(shown.split(".")[0]) >= 2 and kept == "Open Dimmer")
+    elif kept == "Open Dimmer":
+        return kept
+    elif kept is None or not kept.startswith("Tuya (stock)"):
+        return note                 # nothing known of the MCU yet: the install's note, if any
+    else:
+        own = False
+    if own:
+        return "Open Dimmer"
+    return f"Tuya (stock): {note}" if note else "Tuya (stock)"
+
+
+MCU_RESET_CAUSES = ((7, "low_power"), (6, "window_watchdog"), (5, "watchdog"), (4, "software"),
+                    (3, "power"), (2, "pin"), (1, "option_bytes"))
+
+
+def mcu_health(raw):
+    """Basic 0xff48, Open Dimmer's health report (from 2.2.0); None before its first report."""
+    b = bytes(raw or b"")
+    if len(b) < 17 or b[0] != 1:
+        return None
+    temperature = int.from_bytes(b[15:17], "little", signed=True)
+    return {
+        "uptime": int.from_bytes(b[1:5], "little"),
+        "zero_cross_losses": int.from_bytes(b[5:9], "little"),
+        "uart_rx_losses": int.from_bytes(b[9:13], "little"),
+        "reset_cause": ",".join(name for bit, name in MCU_RESET_CAUSES if b[13] & (1 << bit)) or "none",
+        "settings_ring_moved": bool(b[14] & 0x02),
+        "temperature": None if temperature == -32768 else temperature,
+    }
+
+
+def mcu_health_reading(key):
+    def reading(raw):
+        health = mcu_health(raw)
+        return None if health is None else health[key]
+    return reading
+
+
+def mcu_build(value):
+    """Basic 0xff5f: the build Open Dimmer told in its identity answer; 0 is none."""
+    return int(value) or None
+
+
+def attribute_id(attribute):
+    return attribute.id if isinstance(attribute, ZCLAttributeDef) else attribute
+
+
+class OpenDimmerBasicCluster(CustomBasicCluster):
+    """Basic of a module with Open Dimmer's dimming MCU behind it: its readings and the
+    two-wire link's controls. mcu_firmware and mcu_flasher_confirm_job are the quirk's own
+    (MCU_FIRMWARE, MCU_FLASHER_CONFIRM_JOB): they live in ZHA's cache only. mcu_flasher is
+    written, never read: the module takes the job and sets the attribute back to 0 at once,
+    so a read would only show "no job" in the list."""
+
+    class AttributeDefs(CustomBasicCluster.AttributeDefs):
+        mcu_version = mcu_attr(MCU_VERSION, t.CharacterString)
+        mcu_health = mcu_attr(MCU_HEALTH, t.LVBytes)
+        mcu_flasher_status = mcu_attr(MCU_FLASHER_STATUS, t.LVBytes)
+        mcu_flasher = dimmer_attr(MCU_FLASHER, DimmerFlasherJob, UINT8)
+        mcu_flasher_confirm = dimmer_attr(MCU_FLASHER_CONFIRM, t.CharacterString)
+        mcu_build = mcu_attr(MCU_BUILD, t.uint16_t)
+        mcu_firmware = mcu_attr(MCU_FIRMWARE, t.CharacterString)
+        mcu_flasher_confirm_job = dimmer_attr(MCU_FLASHER_CONFIRM_JOB, DimmerFlasherConfirm)
+
+    QUIRKS_OWN = frozenset((MCU_FIRMWARE, MCU_FLASHER_CONFIRM_JOB))
+    FROM_THE_CACHE = QUIRKS_OWN | {MCU_FLASHER}
+
+    def _in(self, attribute, ids):
+        try:
+            return self.find_attribute(attribute).id in ids
+        except KeyError:
+            return False
+
+    def _update_attribute(self, attrid, value):
+        super()._update_attribute(attrid, value)
+        if attribute_id(attrid) in (MCU_VERSION, MCU_FLASHER_STATUS):
+            kept = self.get("mcu_firmware")
+            firmware = mcu_firmware(self.get("mcu_version"), self.get("mcu_flasher_status"), kept)
+            if firmware is not None and firmware != kept:
+                super()._update_attribute(MCU_FIRMWARE, firmware)
+
+    async def read_attributes(self, attributes, *args, **kwargs):
+        """The quirk's own attributes and mcu_flasher from the cache, the others from the module."""
+        own = [attribute for attribute in attributes if self._in(attribute, self.FROM_THE_CACHE)]
+        rest = [attribute for attribute in attributes if not self._in(attribute, self.FROM_THE_CACHE)]
+        success, failure = await super().read_attributes(rest, *args, **kwargs) if rest else ({}, {})
+        for attribute in own:
+            value = self.get(self.find_attribute(attribute).name)
+            if value is not None:
+                success[attribute] = value
+        return success, failure
+
+    async def write_attributes(self, attributes, *args, **kwargs):
+        """A job chosen in mcu_flasher_confirm_job goes to the module as its name (0xff52);
+        the choice is kept for the select."""
+        attributes, job = dict(attributes), None
+        for attribute in [attribute for attribute in attributes if self._in(attribute, self.QUIRKS_OWN)]:
+            job = DimmerFlasherConfirm(attributes.pop(attribute))
+        if job is not None:
+            attributes["mcu_flasher_confirm"] = job.name.lower()
+        result = await super().write_attributes(attributes, *args, **kwargs)
+        if job is not None and all(record.status == foundation.Status.SUCCESS for record in result[0]):
+            super()._update_attribute(MCU_FLASHER_CONFIRM_JOB, job)
+        return result
+
+
+def open_dimmer_module(builder, flasher):
+    """The dimming MCU's readings on the module (Basic, endpoint 1), and with the two-wire
+    link the controls of mcu_flasher: hidden at first (Home Assistant: enable them on the
+    device's page), as the converter's device option mcu_flasher hides them."""
+    basic = Basic.cluster_id
+    diagnostic = dict(endpoint_id=1, entity_type=EntityType.DIAGNOSTIC)
+    builder = (
+        builder
+        # Its reporting is what binds the Basic cluster: the module sends the dimming MCU's
+        # version and build, the health report and the flasher's status to its bindings.
+        # Changes only: the version changes rarely.
+        .sensor("mcu_version", basic, attribute_converter=shown_mcu_version,
+                reporting_config=ReportingConfig(min_interval=0, max_interval=0, reportable_change=1),
+                translation_key="mcu_version", fallback_name="MCU version", **diagnostic)
+        .sensor("mcu_firmware", basic, translation_key="mcu_firmware", fallback_name="MCU firmware",
+                **diagnostic)
+        .sensor("mcu_build", basic, attribute_converter=mcu_build, attribute_initialized_from_cache=False,
+                translation_key="mcu_build", fallback_name="MCU build", **diagnostic)
+        .sensor("mcu_health", basic, attribute_converter=mcu_health_reading("uptime"),
+                attribute_initialized_from_cache=False, device_class=SensorDeviceClass.DURATION,
+                unit="min", unique_id_suffix="mcu_uptime",
+                translation_key="mcu_uptime", fallback_name="MCU uptime", **diagnostic)
+        .sensor("mcu_health", basic, attribute_converter=mcu_health_reading("reset_cause"),
+                unique_id_suffix="mcu_reset_cause",
+                translation_key="mcu_reset_cause", fallback_name="MCU reset cause", **diagnostic)
+        .sensor("mcu_health", basic, attribute_converter=mcu_health_reading("zero_cross_losses"),
+                unique_id_suffix="mcu_zero_cross_losses",
+                translation_key="mcu_zero_cross_losses", fallback_name="MCU zero-cross losses",
+                **diagnostic)
+        .sensor("mcu_health", basic, attribute_converter=mcu_health_reading("uart_rx_losses"),
+                unique_id_suffix="mcu_uart_rx_losses",
+                translation_key="mcu_uart_rx_losses", fallback_name="MCU UART receive losses",
+                **diagnostic)
+        .sensor("mcu_health", basic, attribute_converter=mcu_health_reading("temperature"),
+                device_class=SensorDeviceClass.TEMPERATURE, unit="\u00b0C",
+                unique_id_suffix="mcu_temperature",
+                translation_key="mcu_temperature", fallback_name="MCU temperature", **diagnostic)
+        .binary_sensor("mcu_health", basic, attribute_converter=mcu_health_reading("settings_ring_moved"),
+                       unique_id_suffix="mcu_settings_ring_moved",
+                       translation_key="mcu_settings_ring_moved", fallback_name="MCU settings relocated",
+                       **diagnostic)
+    )
+    if not flasher:
+        return builder
+    return (
+        builder
+        .sensor("mcu_flasher_status", basic, attribute_converter=flasher_status,
+                attribute_initialized_from_cache=False, initially_disabled=True,
+                translation_key="mcu_flasher_status", fallback_name="MCU flasher status", **diagnostic)
+        .enum("mcu_flasher", DimmerFlasherJob, basic, initially_disabled=True,
+              translation_key="mcu_flasher", fallback_name="MCU flasher",
+              endpoint_id=1, entity_type=EntityType.CONFIG)
+        .enum("mcu_flasher_confirm_job", DimmerFlasherConfirm, basic, initially_disabled=True,
+              translation_key="mcu_flasher_confirm", fallback_name="MCU flasher confirm",
+              endpoint_id=1, entity_type=EntityType.CONFIG)
+    )
+
+
 def dimmer_basic_cluster(settings):
     """The Basic cluster of a dimmer board: with the board's own attributes for the settings
-    that are kept per channel there (DIMMERS)."""
+    that are kept per channel there (DIMMERS), and on an Open Dimmer board those of its
+    dimming MCU (OpenDimmerBasicCluster)."""
+    base = OpenDimmerBasicCluster if settings["mcu"] else CustomBasicCluster
     attributes = {
         f"{dp['name']}_{dp['dimmer']}": dimmer_attr(dp["attr"], DimmingCurve if dp.get("curve") else t.uint32_t)
         for dp in settings["datapoints"]
     }
-    attribute_defs = type("AttributeDefs", (CustomBasicCluster.AttributeDefs,), attributes)
-    return type("DimmerBasicCluster", (CustomBasicCluster,), {"AttributeDefs": attribute_defs})
+    attribute_defs = type("AttributeDefs", (base.AttributeDefs,), attributes)
+    return type("DimmerBasicCluster", (base,), {"AttributeDefs": attribute_defs})
 
 
 # What a dimmer board's per-channel settings on its Basic cluster are called.
@@ -850,6 +1159,9 @@ for config in CONFIGS:
             entity_type=EntityType.CONFIG,
         )
     )
+
+    if dimmer_settings and dimmer_settings["mcu"]:
+        builder = open_dimmer_module(builder, dimmer_settings["flasher"])
 
     if has_dedicated_net_led:
         builder = (

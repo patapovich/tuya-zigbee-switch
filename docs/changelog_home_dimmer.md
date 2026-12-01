@@ -14,6 +14,15 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
 
 ## Next
 
+- No firmware change. ZHA quirk: an AVATTO ZDMS16 shows its dimming MCU's version, firmware
+  (also an Open Dimmer install that runs, failed or waits for a power cycle), build and Open
+  Dimmer's health report, and has the two-wire link's job list, its confirmation and its
+  status (hidden at first), as Zigbee2MQTT's `mcu_flasher`. A job that writes runs only after
+  its confirmation, as in Zigbee2MQTT. The texts are held to the converter's by tests.
+- Docs: under ZHA, too, Open Dimmer installs by itself and updates with the Zigbee firmware
+  (the page said the install took Zigbee2MQTT). The update to bootloader v3 is no longer a
+  step: no module outside has v2.
+
 ## 1.2.0-0db0bef9 (2026-12-01), carries Open Dimmer 2.2.8
 
 - No firmware change. Zigbee2MQTT converter: a ZDMS16 module on a build before 1.2.0 shows

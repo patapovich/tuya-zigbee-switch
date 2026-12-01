@@ -53,6 +53,10 @@ def dimmer_settings(device):
         # Bound remotes like the wall switch: the builds with room (src/telink/Makefile).
         "remote": hk or device.get("flash_map") == "1M",
         "bindings": bool(device.get("dimmer_only")),      # the wall switch's own endpoints
+        # Open Dimmer's dimming MCU behind the module (the AVATTO ZDMS16): its readings, and
+        # with the two-wire link in the config (SW<clk><dio>) the controls of mcu_flasher.
+        "mcu": own_mcu,
+        "flasher": own_mcu and any(f[:2] == "SW" for f in device["config_str"].rstrip(";").split(";")[2:]),
         "datapoints": datapoints,
     }
 
@@ -62,7 +66,7 @@ def python_source(kinds, dimmers):
     config has."""
     lines = ["DIMMER_KINDS = ["]
     for kind in kinds:
-        flags = ", ".join(f'"{key}": {kind[key]}' for key in ("hk", "remote", "bindings"))
+        flags = ", ".join(f'"{key}": {kind[key]}' for key in ("hk", "remote", "bindings", "mcu", "flasher"))
         lines.append(f"    {{{flags}, \"datapoints\": [")
         for dp in kind["datapoints"]:
             fields = [f'"attr": 0x{dp["attr"]:04x}', f'"name": "{dp["name"]}"', f'"dimmer": {dp["dimmer"]}']
