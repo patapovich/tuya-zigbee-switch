@@ -14,6 +14,8 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
 
 ## Next
 
+## 1.2.0-047e35ff (2026-12-01), carries Open Dimmer 2.2.8
+
 - Docs: the TS110E pages no longer describe updating from builds before 1.2.0 (none was
   published); ts110e.md says how a later update goes.
 - No firmware change. ZHA quirk: a dimmer's minimum and maximum level no longer show twice
