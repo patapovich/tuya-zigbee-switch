@@ -14,6 +14,18 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
 
 ## Next
 
+- No firmware change. Zigbee2MQTT converter: a ZDMS16 module on a build before 1.2.0 shows
+  **Flash size** (`flash_size`, diagnostic) on its page: the check before the update to
+  1.2.0, which needs 1 MB (`512 KB: do not update to 1.2.0` otherwise). Zigbee2MQTT reads it
+  when it starts with the new file, when the module announces itself, at configure and with
+  the field's refresh button; the field goes away with the update. Before, the check was an
+  MQTT message sent by hand, and the guide also named Zigbee2MQTT's Dev console, which cannot
+  read an attribute it has no name for.
+- The notice Zigbee2MQTT and Home Assistant show with the first of the two updates to 1.2.0
+  names that check.
+- Docs: nothing in an update needs an attribute read by hand any more; the two start-up
+  reports (`0xff55`, `0xff60`) stay as a closer look for a bug report, with how to read them.
+
 ## 1.2.0-047e35ff (2026-12-01), carries Open Dimmer 2.2.8
 
 - Docs: the TS110E pages no longer describe updating from builds before 1.2.0 (none was

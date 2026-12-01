@@ -6,7 +6,7 @@
 
 Each value is the octet string payload (without the ZCL length byte), given
 either as hex ("0A1B2C..") or as a JSON byte array ("[10,27,44,..]", the form
-the Zigbee2MQTT dev console shows).
+of Zigbee2MQTT's log line "Read result of 'genBasic'").
 
     decode_mcu_diag.py --counters <value> --log <page1> <page2> ...
 """

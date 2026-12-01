@@ -98,6 +98,21 @@ const ownMcuShown = (device, options, minMcu) => {
     return ownVersionAtLeast(ownMcuVersionNumbers(device), minMcu);
 };
 
+// Whether the module still has the update to 1.2.0 ahead: its build (softwareBuildID, as
+// "1.1.3-d903f5ea") is before 1.2.0, or not known. The flash size check is for these builds.
+const beforeBuild120 = (device) => {
+    if (!device || device.isDummyDevice) return true;
+    const m = /^(\d+)\.(\d+)\./.exec(device.softwareBuildID ?? "");
+    return !m || Number(m[1]) < 1 || (Number(m[1]) === 1 && Number(m[2]) < 2);
+};
+
+// A flash chip's capacity code (the third byte of its id: the size is 2^code bytes) in words.
+const flashSizeText = (code) => {
+    if (code >= 20 && code <= 30) return `${2 ** (code - 20)} MB`;
+    if (code >= 10 && code < 20) return `${2 ** (code - 10)} KB`;
+    return `unknown (code ${code})`;
+};
+
 // Open Dimmer 2.2.0 (build 500): countdown, wall switch mode, level after a power cut, start
 // boost, identify, health report. The module sends none of them to an older MCU.
 const OPEN_DIMMER_2_2 = "2.2";
@@ -446,6 +461,43 @@ const romasku = {
                 key: ["nwk_command_security"],
                 convertGet: async (entity, key, meta) => {
                     await meta.device.getEndpoint(1).read("genBasic", [0xff5d]);
+                },
+            }],
+        };
+    },
+    // The Zigbee module's flash size (Basic 0xff55 on endpoint 1, device level: the third byte
+    // of the start-up's look at the factory NV is the flash chip's capacity code, 0x14 = 1 MB,
+    // 0x13 = 512 KB; src/zigbee/stock_nv.h). The check before the update to 1.2.0: its flash
+    // layout needs 1 MB, and on a 512 KB module that firmware hangs at its first start-up.
+    // Shown while the module's build is before 1.2.0 (beforeBuild120), and read at configure,
+    // when Zigbee2MQTT starts and when the module announces itself (dimmerEventsWithFlashSize):
+    // with a new converter file and a restart the page shows it, with no read by hand. A build
+    // before 1.1.3-d903f5ea has no such attribute: no value.
+    flashSize: () => {
+        const expose = e.text("flash_size", ea.STATE_GET)
+            .withLabel("Flash size")
+            .withDescription("The Zigbee module's flash size: the check before the update to 1.2.0, which needs 1 MB. With 512 KB do not update: that firmware does not start on it, and only a wired flash brings the module back. Empty: the module's build is older than 1.1.3-d903f5ea and cannot tell. Gone after the update")
+            .withCategory("diagnostic");
+        return {
+            isModernExtend: true,
+            exposes: [(device) => (beforeBuild120(device) ? [expose] : [])],
+            fromZigbee: [{
+                cluster: "genBasic",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    const raw = msg.data?.[0xff55];
+                    if (msg.endpoint?.ID !== 1 || raw === undefined || !beforeBuild120(msg.device)) return;
+                    const b = Buffer.from(raw);
+                    if (b.length < 3) return;
+                    // (a size under 1 MB with the verdict in it: this field is the check)
+                    const tooSmall = b[2] >= 10 && b[2] < 20;
+                    return {flash_size: `${flashSizeText(b[2])}${tooSmall ? ": do not update to 1.2.0" : ""}`};
+                },
+            }],
+            toZigbee: [{
+                key: ["flash_size"],
+                convertGet: async (entity, key, meta) => {
+                    await meta.device.getEndpoint(1).read("genBasic", [0xff55]);
                 },
             }],
         };
@@ -1122,6 +1174,25 @@ const romasku = {
                 // not answered now; read at the next announce, configure or refresh
             }
         }
+    },
+    // dimmerOnLevelRefresh for a board whose builds before 1.2.0 need the flash size check
+    // (flashSize): it also reads the flash size when Zigbee2MQTT starts and when the module
+    // announces itself, while the module's build is before 1.2.0. Not awaited: Zigbee2MQTT
+    // calls the devices' onEvent one after another at its start, and an offline module must
+    // not hold that for a read's timeout.
+    dimmerEventsWithFlashSize: (endpointIds) => {
+        const onLevelRefresh = romasku.dimmerOnLevelRefresh(endpointIds);
+        return async (...args) => {
+            const [first] = args;
+            const type = typeof first === "string" ? first : first?.type;
+            const device = typeof first === "string" ? args[2] : first?.data?.device;
+            if ((type === "start" || type === "deviceAnnounce") && device && beforeBuild120(device)) {
+                Promise.resolve().then(() => device.getEndpoint(1)?.read("genBasic", [0xff55])).catch(() => {
+                    // an older build without it, or not answered now: the refresh reads it
+                });
+            }
+            await onLevelRefresh(...args);
+        };
     },
     // A per-channel attribute of Open Dimmer 2.2.0 on the channel's own endpoint: shown, stored
     // and written like the other Open Dimmer settings (ownMcuShown). attr: its id (or name, for
@@ -2185,6 +2256,7 @@ const definitions = [
             romasku.mcuFlasher(),
             romasku.factoryIdentity(),
             romasku.nwkCommandSecurity({% if device.flash_map == "1M" %}true{% endif %}),
+            romasku.flashSize(),
             {% elif device.hk_dimmer %}
             romasku.factoryIdentity(true),
             romasku.nwkCommandSecurity(true),
@@ -2203,7 +2275,7 @@ const definitions = [
         meta: { multiEndpoint: true },
         {% if device.dimmerNames %}
         {% set dimmer_base = (device.switchNames | length) + (device.relayNames | length) + (device.coverSwitchNames | length) + (device.coverNames | length) %}
-        onEvent: romasku.dimmerOnLevelRefresh([{% for dimmerName in device.dimmerNames %}{{loop.index + dimmer_base}}{{ ", " if not loop.last }}{% endfor %}]),
+        onEvent: romasku.{{ "dimmerEventsWithFlashSize" if device.secondary_mcu_image else "dimmerOnLevelRefresh" }}([{% for dimmerName in device.dimmerNames %}{{loop.index + dimmer_base}}{{ ", " if not loop.last }}{% endfor %}]),
         {% endif %}
         configure: async (device, coordinatorEndpoint, logger) => {
             {% if device.secondary_mcu_image and device.dimmerNames %}
@@ -2358,6 +2430,13 @@ const definitions = [
                     await mcuEndpoint.read("genBasic", [0xff5d]); // nwk_command_security
                 } catch (error) {
                     // an older build without it, or not answered now
+                }
+                if (beforeBuild120(device)) {
+                    try {
+                        await mcuEndpoint.read("genBasic", [0xff55]); // flash_size
+                    } catch (error) {
+                        // a build before 1.1.3-d903f5ea without it, or not answered now
+                    }
                 }
             }
             {% endif %}

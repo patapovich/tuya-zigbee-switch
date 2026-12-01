@@ -38,8 +38,8 @@ This page describes **converting** and **updating** supported devices **wireless
 
 > [!IMPORTANT]  
 > **From 1.2.0 the ZDMS16 builds need a Zigbee module with 1 MB of flash.** Every ZDMS16-2 seen
-> so far has one. On a 512 KB module the firmware hangs at its first start-up, and only a wired
-> flash brings the module back.
+> so far has one. On a 512 KB module the firmware stops at its first start-up, before it writes
+> anything, and only a wired flash brings the module back.
 
 1. Find your device on [supported_devices.md](./supported_devices.md)
 2. Read [known_issues.md](./known_issues.md)
@@ -117,8 +117,10 @@ What to know before you start:
 - **It is one way.** A build before 1.2.0 cannot be installed over the air after the first
   update; going back takes a wired flash ([flashing/](./flashing/)).
 - **The module needs 1 MB of flash.** Every ZDMS16-2 seen so far has it. On a 512 KB module the
-  firmware hangs at its first start-up after the first update, and only a wired flash brings
-  the module back. The check is step 2.
+  firmware stops at its first start-up after the first update (it writes nothing there), and
+  only a wired flash brings the module back. Nothing refuses the update by itself: neither
+  the build before 1.2.0 nor Zigbee2MQTT looks at the flash size. The check is step 2, and
+  the device's page does it for you.
 - **Do not skip the transition build** by setting the new image type with an `i47123` token in
   `device_config`: the 1.2.0 image then starts empty, without the network and the settings.
 - **Do the second update soon.** The transition build is only the step between: it has no
@@ -144,19 +146,22 @@ The steps:
    [`switch_custom.js`](https://github.com/patapovich/tuya-zigbee-switch/tree/home-dimmer_build/zigbee2mqtt/converters).
    Upstream's file has no dimmer definitions: with it Zigbee2MQTT shows the module as
    unsupported, and Home Assistant deletes and re-creates its entities.
-2. **Check the flash size.** Read attribute `65365` (0xff55) of `genBasic`
-   ([how](#reading-an-attribute-of-genbasic)). The third byte must be `20` (0x14, 1 MB), as in
-   `[1,0,20,...]`. With `19` (0x13, 512 KB) do not update, and please
-   [open an issue](https://github.com/patapovich/open-dimmer/issues). The attribute came with
-   1.1.3-d903f5ea: an older build cannot answer the read, and there is no check on it.
+2. **Check the flash size.** With the new converter file the device's page shows **Flash size**
+   (`flash_size`, among the last fields of the Exposes tab; in Home Assistant a diagnostic
+   sensor). It must say `1 MB`. With `512 KB: do not update to 1.2.0` do not update, and please
+   [open an issue](https://github.com/patapovich/open-dimmer/issues). Zigbee2MQTT reads it
+   when it starts, and the field's refresh button reads it again. The module tells its flash
+   size from 1.1.3-d903f5ea: on an older build the field stays empty, and there is no check.
+   The field is there until the update is done.
 3. **Update** (steps 1-8 above). The update that is offered first is the **transition build**
    (`...-to1m.zigbee`, shown as `1.2.0-ebfc1d3d`).
 4. **Update again.** When the device is back, **Check** for updates again: now the current
    build is offered. **Start** it.
 5. **Interview**, then **Reconfigure** the device (steps 10-11 above).
 
-To check the move afterwards, read attribute `65376` (0xff60) of `genBasic`
-([how](#reading-an-attribute-of-genbasic)):
+The move went well when the device is back with its network and its settings; nothing needs
+to be read. For a closer look (a bug report), attribute `65376` (0xff60) of `genBasic` tells
+what the start-up did ([how to read it](#reading-an-attribute-of-genbasic)):
 
 | Byte | Value | Meaning |
 | --- | --- | --- |
@@ -172,10 +177,17 @@ Right after the first update a good answer looks like `[1,1,1,1,207,22,0,0,5,67,
 
 #### Reading an attribute of genBasic
 
-In Zigbee2MQTT, on endpoint 1: use the device's Dev console, or publish
-`{"read":{"cluster":"genBasic","attributes":[65376]}}` (with the attribute's number) to
-`zigbee2mqtt/<device name>/set`. The answer comes in Zigbee2MQTT's log as
-`Read result of 'genBasic'`. It is a list of bytes.
+Nothing in an update needs this: it is for a look at what a start-up did, as in a bug report.
+
+With an MQTT message: publish `{"read":{"cluster":"genBasic","attributes":[65376]}}` (with the
+attribute's number) to the topic `zigbee2mqtt/<device name>/set`. The answer comes in
+Zigbee2MQTT's log as `Read result of 'genBasic'`. It is a list of bytes. Zigbee2MQTT does not
+log an answer that is the same as its last log line, so a second identical read shows nothing.
+
+In Home Assistant the message goes out from **Settings > Devices & services**, the MQTT
+integration, **Configure**, **Publish a packet**; any MQTT client does the same. The device's
+Dev console in Zigbee2MQTT cannot read these attributes: it lists only the ones Zigbee2MQTT
+has a name for, and these are the firmware's own.
 
 What was tested before 1.2.0 went out, and what was not:
 

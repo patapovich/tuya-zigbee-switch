@@ -76,6 +76,9 @@ ZDMS16_2_EXTENDS = [
     "romasku.mcuFlasher()",
     "romasku.factoryIdentity()",
     "romasku.nwkCommandSecurity()",   # whether its own NWK commands are secured: new, none lost
+    # the flash size check before the update to 1.2.0: an entity only while the module's build
+    # is before 1.2.0 (none on a current build, so none new and none lost there)
+    "romasku.flashSize()",
     "romasku.multiPressResetCount(multi_press_reset_count)",
     "romasku.deviceConfig(device_config)",
     "romasku.deviceConfigExt(device_config_ext)",

@@ -256,9 +256,10 @@ global.setTimeout = (fn, ms) => { delays.push(ms); return realSetTimeout(fn, 0);
  * versions (the last one repeats; an Error is thrown), a genLevelCtrl onLevel read with
  * onLevel (255: none, as the module has it by default), a read of the SWD master's
  * status (Basic 0xff50) with flasher (a byte array; undefined: a module without the
- * master answers nothing), and every other read with {}.
+ * master answers nothing), and every other read with {}. build: the module's build as
+ * Zigbee2MQTT keeps it (softwareBuildID; a current one by default, null: not known).
  * Reads, writes and reporting land in log. */
-const device = ({versions = [""], meta = {}, onLevel = 255, missing = [], flasher} = {}) => {
+const device = ({versions = [""], meta = {}, onLevel = 255, missing = [], flasher, build = "1.2.0-00000000"} = {}) => {
     const cache = {};
     const queue = [...versions];
     const endpoints = {};
@@ -285,6 +286,7 @@ const device = ({versions = [""], meta = {}, onLevel = 255, missing = [], flashe
         configureReporting: async (cluster, items) => log.push(["report", id, cluster, items]),
     });
     return {ieeeAddr: "0x0000000000000001", meta, saves: 0, save() { this.saves++; }, getEndpoint: endpoint, endpoints: [],
+            softwareBuildID: build ?? undefined,
             interview: async (ignoreCache) => { log.push(["interview", ignoreCache]); absent.clear(); }};
 };
 
