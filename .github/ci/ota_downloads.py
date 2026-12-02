@@ -3,12 +3,16 @@
 patapovich fork only (.github/workflows/ota-downloads.yml). build.yml on home-dimmer_build makes
 releases per module firmware build (tags zdms16-2-<build>, ts110e-3mpwqzuu-<build>,
 ts110e-1ch-<build>, ts110e-klt-<build>) and points the public Zigbee2MQTT OTA index files at
-their assets, so GitHub's download_count of an asset = the downloads of that image.
+their assets, so GitHub's download_count of an asset = the downloads of that image, and one
+more: every asset of every release is downloaded once soon after it is published, by something
+automated (not this repository's CI: helper_scripts/ota_release_assets.py checks the assets by
+GitHub's digest). The page leaves that first download of each asset out (counted()).
 This writes, into the checkout of the ota-downloads branch:
 
 - README.md: totals (a row per board), a table per build of the AVATTO ZDMS16 and one of the
   TS110E (a row per board of a build);
-- history.csv: one row (UTC time, totals) whenever a total changed: the ZDMS16-2's in the first
+- history.csv: one row (UTC time, GitHub's own totals, each asset's first download included, as
+  since the start) whenever a total changed: the ZDMS16-2's in the first
   columns (as since the start), then the other boards' in the order of BOARDS (a new board's
   columns go last; older rows get 0 there).
 
@@ -60,9 +64,14 @@ HISTORY_HEAD = ["time_utc", *COLS]
 CARRIES = re.compile(r"\(Open Dimmer ([0-9]+\.[0-9]+\.[0-9]+)\)")
 # Downloads that were not Zigbee2MQTT installs by others.
 NOTES = [
-    "2026-11-20: the first downloads of 1.1.3-2b74dd50 (updates 2, conversions 1, forced 1) were "
-    "one test and one fetch of every asset (a person or a crawler on the release page).",
+    "2026-11-20: the one update of 1.1.3-2b74dd50 counted here was a test.",
 ]
+
+
+def counted(download_count: int) -> int:
+    """An asset's downloads less its first one, which every asset gets from an automated fetch
+    soon after it is published (every asset of every release had at least that one)."""
+    return max(int(download_count) - 1, 0)
 
 
 def prefix_of(tag: str) -> str | None:
@@ -99,7 +108,7 @@ def builds(releases: list[dict]) -> list[dict]:
         created = r.get("created_at") or ""
         row = {"build": tag[len(prefix):], "tag": tag, "prefix": prefix, "created": created,
                "date": created[:10], "carries": "", "boards": set(), "transition": False,
-               **{c: 0 for c in COLS}}
+               "raw": {c: 0 for c in COLS}, **{c: 0 for c in COLS}}
         m = CARRIES.search(r.get("name") or "")
         if m:
             row["carries"] = m.group(1)
@@ -108,7 +117,9 @@ def builds(releases: list[dict]) -> list[dict]:
             k = kind(name)
             if k:
                 b = board(prefix, name)
-                row[cols(b)[KINDS.index(k)]] += int(a.get("download_count", 0))
+                col = cols(b)[KINDS.index(k)]
+                row[col] += counted(a.get("download_count", 0))
+                row["raw"][col] += int(a.get("download_count", 0))
                 row["boards"].add(b)
                 row["transition"] = row["transition"] or "-to1m" in name
         rows.append(row)
@@ -116,8 +127,9 @@ def builds(releases: list[dict]) -> list[dict]:
     return rows
 
 
-def totals(rows: list[dict]) -> dict[str, int]:
-    return {c: sum(row[c] for row in rows) for c in COLS}
+def totals(rows: list[dict], raw: bool = False) -> dict[str, int]:
+    """The counts of the page; raw: GitHub's own (each asset's first download included)."""
+    return {c: sum(row["raw"][c] if raw else row[c] for row in rows) for c in COLS}
 
 
 def read_history(path: Path) -> list[list[str]]:
@@ -151,7 +163,9 @@ def page(repo: str, rows: list[dict], tot: dict[str, int], as_of: str) -> str:
         "for the dimming MCU) and the Tuya TS110E builds. Every build is a set of",
         f"[releases]({base}/releases) (tags " + ", ".join(f"`{p}<build>`" for p in PREFIXES) + "),",
         "and the OTA index files point at their files, so these are GitHub's download counts of those",
-        "files.",
+        "files, less one each: every file is downloaded once soon after it is published, by something",
+        "automated (every file of every release has that one, the experimental ones too). A file",
+        "downloaded once in all shows 0.",
         "",
         "- **Updates**: the normal image, an update from an earlier build of this firmware.",
         "- **Conversions**: the `-from_tuya` image, a module converted from the Tuya stock firmware.",
@@ -168,12 +182,13 @@ def page(repo: str, rows: list[dict], tot: dict[str, int], as_of: str) -> str:
         "transition build (a row of its own below), then the normal build.",
         "",
         f"Counts as of {as_of} UTC (the last change; checked every hour by `.github/workflows/"
-        "ota-downloads.yml` on `main`, GitHub's counts lag a few minutes). History:",
-        "[history.csv](history.csv).",
+        "ota-downloads.yml` on `main`, GitHub's counts lag a few minutes). History, in GitHub's own",
+        "totals (each file's first download included): [history.csv](history.csv).",
         "",
         "## Per build",
         "",
-        "Newest first. Builds nobody downloaded are deleted beyond the 10 newest.",
+        "Newest first. A build beyond the 10 newest is deleted when none of its files was ever",
+        "downloaded (by GitHub's own count, the first download included).",
         "",
         "ZDMS16-1: updates / conversions / forced, `-` for a build without its images.",
         "",
@@ -222,13 +237,13 @@ def page(repo: str, rows: list[dict], tot: dict[str, int], as_of: str) -> str:
 def update(releases: list[dict], out: Path, repo: str, now: str) -> bool:
     """Write the page and history; True when anything changed."""
     rows = builds(releases)
-    tot = totals(rows)
+    tot, raw = totals(rows), totals(rows, raw=True)
     hist_path, page_path = out / "history.csv", out / "README.md"
     hist = read_history(hist_path)
     last = [int(x) for x in hist[-1][1:]] if hist else None
-    changed_totals = last != [tot[c] for c in COLS]
+    changed_totals = last != [raw[c] for c in COLS]
     if changed_totals:
-        hist.append([now, *(str(tot[c]) for c in COLS)])
+        hist.append([now, *(str(raw[c]) for c in COLS)])
     as_of = hist[-1][0] if hist else now
     new_page = page(repo, rows, tot, as_of)
     old_page = page_path.read_text() if page_path.is_file() else None
@@ -250,8 +265,8 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
     releases = json.loads(args.releases.read_text())
     changed = update(releases, args.out, args.repo, args.now)
-    tot = totals(builds(releases))
-    print(("changed: " if changed else "unchanged: ") + ", ".join(f"{c} {tot[c]}" for c in COLS))
+    tot, raw = totals(builds(releases)), totals(builds(releases), raw=True)
+    print(("changed: " if changed else "unchanged: ") + ", ".join(f"{c} {tot[c]} ({raw[c]})" for c in COLS))
     return 0
 
 
