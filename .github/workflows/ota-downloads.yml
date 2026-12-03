@@ -3,14 +3,18 @@ name: OTA download counts
 # patapovich fork only. build.yml on home-dimmer_build publishes every module firmware build as
 # releases (tags zdms16-2-<build>, ts110e-3mpwqzuu-<build>, ts110e-1ch-<build>,
 # ts110e-klt-<build>) and points the public Zigbee2MQTT OTA index files at their assets. This
-# reads their download counts every hour and writes them to the ota-downloads branch: README.md
+# reads their download counts and writes them to the ota-downloads branch: README.md
 # (totals per board, per build) and history.csv (a row whenever a total changed), see
 # .github/ci/ota_downloads.py. A commit only when something changed. It lives on the default
 # branch because scheduled workflows only run from there.
 
+# Every 15 minutes, off the full and half hour: GitHub drops most runs of a scheduled workflow
+# when it is busy. The hourly schedule ran only once or twice a day (2026-11-30..12-03), so the
+# page lagged by up to a day; with four chances an hour more of them get through. A run that
+# finds no change commits nothing.
 on:
   schedule:
-    - cron: "41 * * * *"
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
 
 permissions:
