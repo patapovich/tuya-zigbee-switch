@@ -26,7 +26,9 @@ The TS110E 2-gang image is also the one the experimental 2-gang names get. A ZDM
 build older than 1.2.0 downloads two images on its way to 1.2.0: the 1 MB flash map's
 transition build (a row of its own below), then the normal build.
 
-Counts as of 2026-12-03 06:19 UTC (the last change; checked every hour by `.github/workflows/ota-downloads.yml` on `main`, GitHub's counts lag a few minutes). History, in GitHub's own
+Counts as of 2026-12-03 06:19 UTC (the last change). `.github/workflows/ota-downloads.yml` on `main`
+looks every 15 minutes, as far as GitHub runs it (it skips scheduled runs when busy, so
+a count can wait a few hours), and GitHub's counts lag a few minutes. History, in GitHub's own
 totals (each file's first download included): [history.csv](history.csv).
 
 ## Per build
