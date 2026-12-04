@@ -19,14 +19,14 @@ downloaded once in all shows 0.
 | ZDMS16-1 (untested board) | 0 | 0 | 0 |
 | TS110E 2-gang | 1 | 2 | 1 |
 | TS110E 1-gang (experimental) | 0 | 0 | 0 |
-| TS110E klt 2-gang (experimental) | 0 | 0 | 0 |
+| TS110E klt 2-gang (experimental) | 0 | 1 | 0 |
 | TS110E klt 1-gang (experimental) | 0 | 0 | 0 |
 
 The TS110E 2-gang image is also the one the experimental 2-gang names get. A ZDMS16-2 on a
 build older than 1.2.0 downloads two images on its way to 1.2.0: the 1 MB flash map's
 transition build (a row of its own below), then the normal build.
 
-Counts as of 2026-12-04 06:43 UTC (the last change). `.github/workflows/ota-downloads.yml` on `main`
+Counts as of 2026-12-04 22:42 UTC (the last change). `.github/workflows/ota-downloads.yml` on `main`
 looks every 15 minutes, as far as GitHub runs it (it skips scheduled runs when busy, so
 a count can wait a few hours), and GitHub's counts lag a few minutes. History, in GitHub's own
 totals (each file's first download included): [history.csv](history.csv).
@@ -63,7 +63,7 @@ these.
 |---|---|---|---:|---:|---:|
 | 1.2.0-f91532a5 | 2026-12-01 | [TS110E 2-gang](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-3mpwqzuu-1.2.0-f91532a5) | 1 | 2 | 0 |
 | | | [TS110E 1-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-1ch-1.2.0-f91532a5) | 0 | 0 | 0 |
-| | | [TS110E klt 2-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-klt-1.2.0-f91532a5) | 0 | 0 | 0 |
+| | | [TS110E klt 2-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-klt-1.2.0-f91532a5) | 0 | 1 | 0 |
 | | | [TS110E klt 1-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-klt-1.2.0-f91532a5) | 0 | 0 | 0 |
 | 1.2.0-0db0bef9 | 2026-12-01 | [TS110E 2-gang](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-3mpwqzuu-1.2.0-0db0bef9) | 0 | 0 | 0 |
 | | | [TS110E 1-gang (experimental)](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/ts110e-1ch-1.2.0-0db0bef9) | 0 | 0 | 0 |
