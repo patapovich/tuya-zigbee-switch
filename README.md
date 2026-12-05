@@ -15,7 +15,7 @@ downloaded once in all shows 0.
 
 | Board | Updates | Conversions | Forced |
 |---|---:|---:|---:|
-| ZDMS16-2 | 11 | 8 | 0 |
+| ZDMS16-2 | 11 | 9 | 0 |
 | ZDMS16-1 (untested board) | 0 | 0 | 0 |
 | TS110E 2-gang | 1 | 3 | 1 |
 | TS110E 1-gang (experimental) | 0 | 0 | 0 |
@@ -26,7 +26,7 @@ The TS110E 2-gang image is also the one the experimental 2-gang names get. A ZDM
 build older than 1.2.0 downloads two images on its way to 1.2.0: the 1 MB flash map's
 transition build (a row of its own below), then the normal build.
 
-Counts as of 2026-12-05 12:40 UTC (the last change). `.github/workflows/ota-downloads.yml` on `main`
+Counts as of 2026-12-05 20:56 UTC (the last change). `.github/workflows/ota-downloads.yml` on `main`
 looks every 15 minutes, as far as GitHub runs it (it skips scheduled runs when busy, so
 a count can wait a few hours), and GitHub's counts lag a few minutes. History, in GitHub's own
 totals (each file's first download included): [history.csv](history.csv).
@@ -40,7 +40,7 @@ ZDMS16-1: updates / conversions / forced, `-` for a build without its images.
 
 | Build | Released | Open Dimmer | Updates | Conversions | Forced | ZDMS16-1 |
 |---|---|---|---:|---:|---:|---:|
-| [1.2.0-f91532a5](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.2.0-f91532a5) | 2026-12-01 | 2.2.8 | 1 | 3 | 0 | 0 / 0 / 0 |
+| [1.2.0-f91532a5](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.2.0-f91532a5) | 2026-12-01 | 2.2.8 | 1 | 4 | 0 | 0 / 0 / 0 |
 | [1.2.0-0db0bef9](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.2.0-0db0bef9) | 2026-12-01 | 2.2.8 | 0 | 0 | 0 | 0 / 0 / 0 |
 | [1.2.0-047e35ff](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.2.0-047e35ff) | 2026-12-01 | 2.2.8 | 0 | 0 | 0 | 0 / 0 / 0 |
 | [1.2.0-7005a5d0](https://github.com/patapovich/tuya-zigbee-switch/releases/tag/zdms16-2-1.2.0-7005a5d0) | 2026-12-01 | 2.2.8 | 1 | 0 | 0 | 0 / 0 / 0 |
