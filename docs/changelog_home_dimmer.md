@@ -14,6 +14,8 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
 
 ## Next
 
+## 1.2.0-81b92b4c (2026-12-06), carries Open Dimmer 2.2.8
+
 - No firmware change. ZHA quirk: the MCU flasher's two lists are empty again after each
   choice. Home Assistant does not send an option that is already selected, so a confirmation
   that ran out or a job to start again could not be chosen a second time without picking
