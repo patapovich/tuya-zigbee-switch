@@ -628,14 +628,20 @@ def test_a_flasher_job_that_writes_runs_only_after_its_confirmation(zha):
 
     zha.run(confirm.async_select_option("Update bootloader"))
     assert zha.firmware.read_zigbee_attr(1, BASIC, MCU_FLASHER_CONFIRM) == "update_bootloader"
-    assert confirm.current_option == "Update bootloader"
+    # Both lists are empty again after a choice: Home Assistant sends no option that is
+    # already selected, so the same step can be chosen again (issue #3 of open-dimmer).
+    assert confirm.current_option is None
+    assert zha.entity("select", "mcu_flasher", by="translation_key").current_option is None
     assert flasher_job(zha, "Update bootloader").startswith(
         "failed update_bootloader; error: no answer (wires? power?)")
+    assert flasher_job(zha, "Survey dp").startswith("failed survey_dp; error: no answer (wires? power?)")
+    assert zha.entity("select", "mcu_flasher", by="translation_key").current_option is None
     assert flasher_job(zha, "Survey dp").startswith("failed survey_dp; error: no answer (wires? power?)")
     assert zha.bridge.refused("write") == []
     assert [frame.attributes for frame in zha.bridge.frames if frame.kind == "write" and frame.cluster == BASIC] == [
         ((MCU_FLASHER, foundation.Status.SUCCESS),), ((MCU_FLASHER_CONFIRM, foundation.Status.SUCCESS),),
-        ((MCU_FLASHER, foundation.Status.SUCCESS),), ((MCU_FLASHER, foundation.Status.SUCCESS),)]
+        ((MCU_FLASHER, foundation.Status.SUCCESS),), ((MCU_FLASHER, foundation.Status.SUCCESS),),
+        ((MCU_FLASHER, foundation.Status.SUCCESS),)]
 
 
 def test_each_job_of_the_list_is_the_converters_and_the_firmwares(zha):

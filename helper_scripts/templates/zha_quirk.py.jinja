@@ -642,16 +642,21 @@ class OpenDimmerBasicCluster(CustomBasicCluster):
         return success, failure
 
     async def write_attributes(self, attributes, *args, **kwargs):
-        """A job chosen in mcu_flasher_confirm_job goes to the module as its name (0xff52);
-        the choice is kept for the select."""
+        """A job chosen in mcu_flasher_confirm_job goes to the module as its name (0xff52).
+        Afterwards both flasher lists are empty again: Home Assistant does not send an option
+        that is already selected, so a step (a confirmation that ran out, a job to start
+        again) could not be repeated without choosing another entry first."""
         attributes, job = dict(attributes), None
         for attribute in [attribute for attribute in attributes if self._in(attribute, self.QUIRKS_OWN)]:
             job = DimmerFlasherConfirm(attributes.pop(attribute))
         if job is not None:
             attributes["mcu_flasher_confirm"] = job.name.lower()
+        flasher_step = job is not None or any(self._in(attribute, {MCU_FLASHER}) for attribute in attributes)
         result = await super().write_attributes(attributes, *args, **kwargs)
-        if job is not None and all(record.status == foundation.Status.SUCCESS for record in result[0]):
-            super()._update_attribute(MCU_FLASHER_CONFIRM_JOB, job)
+        if flasher_step:
+            for attr_id in (MCU_FLASHER, MCU_FLASHER_CONFIRM_JOB):
+                if self.get(self.find_attribute(attr_id).name) is not None:
+                    super()._update_attribute(attr_id, None)
         return result
 
 

@@ -14,6 +14,11 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
 
 ## Next
 
+- No firmware change. ZHA quirk: the MCU flasher's two lists are empty again after each
+  choice. Home Assistant does not send an option that is already selected, so a confirmation
+  that ran out or a job to start again could not be chosen a second time without picking
+  another entry first (open-dimmer issue #3).
+
 ## 1.2.0-f91532a5 (2026-12-01), carries Open Dimmer 2.2.8
 
 - No firmware change. ZHA quirk: an AVATTO ZDMS16 shows its dimming MCU's version, firmware

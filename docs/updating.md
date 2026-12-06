@@ -450,7 +450,8 @@ Unlike in Zigbee2MQTT:
 - The MCU flasher's controls are shown by enabling the three entities on the device's page
   (Zigbee2MQTT: its device option `mcu_flasher`). A job that writes (`install`,
   `update_bootloader`) runs when it was first chosen in **MCU flasher confirm**, within 60 s
-  (Zigbee2MQTT: its name written to `mcu_flasher_confirm`). Open Dimmer's install needs none of
+  (Zigbee2MQTT: its name written to `mcu_flasher_confirm`). Both lists are empty again after a
+  choice, so a step can be repeated. Open Dimmer's install needs none of
   them: the module does it by itself at the first power-up with the two wires in place
 
 Not under ZHA:
