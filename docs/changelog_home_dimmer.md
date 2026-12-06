@@ -18,6 +18,8 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
   choice. Home Assistant does not send an option that is already selected, so a confirmation
   that ran out or a job to start again could not be chosen a second time without picking
   another entry first (open-dimmer issue #3).
+- Docs: ZHA has run on hardware: a user converted a ZDMS16-2 and installed Open Dimmer under
+  ZHA (open-dimmer issue #3). The TS110E under ZHA is untried.
 
 ## 1.2.0-f91532a5 (2026-12-01), carries Open Dimmer 2.2.8
 

@@ -8,8 +8,8 @@ This page describes **converting** and **updating** supported devices **wireless
 - *ZHA can't re-interview and update pinouts*
 - *HOMEd supports only local updates and can't edit pinouts*
 - *Dimmers (AVATTO ZDMS16-2 / ZDMS16-1, TS110E; this fork's builds) are made and tested with
-  Zigbee2MQTT only. ZHA gets a part of them ([Dimmers under ZHA](#dimmers-under-zha)).
-  HOMEd has no dimmer support.*
+  Zigbee2MQTT. ZHA gets most of them, and one ZDMS16-2 has been converted under ZHA by a user
+  ([Dimmers under ZHA](#dimmers-under-zha)). HOMEd has no dimmer support.*
 
 > [!CAUTION]  
 > The main branch is generally safe. However, bugs in the code **can brick your device**.  
@@ -466,9 +466,10 @@ build, with a model of Open Dimmer 2.2.8 behind the AVATTO builds. Every setting
 changed through ZHA and compared with the firmware's attribute and, on the AVATTO builds, with
 what the dimming MCU got; a wall switch gesture is followed to its event; the dimming MCU's
 readings and a confirmed flasher job go from the firmware to ZHA, and `tests/test_zha_mcu.py`
-holds their texts to Zigbee2MQTT's. Not on hardware:
-nobody has paired a dimmer with ZHA yet, so pairing, the update over the air and whether the
-reports arrive are untested there. Reports are welcome in
+holds their texts to Zigbee2MQTT's. On hardware: a user converted a ZDMS16-2
+(`_TZE204_jtbgusdc`) under ZHA in Home Assistant 2026.12; the update over the air, the
+settings and the install of Open Dimmer with the MCU flasher worked
+([open-dimmer issue #3](https://github.com/patapovich/open-dimmer/issues/3)). The TS110E under ZHA is untried. Reports are welcome in
 [open-dimmer's issues](https://github.com/patapovich/open-dimmer/issues).
 
 [quirks]: https://github.com/romasku/tuya-zigbee-switch/tree/main/zha

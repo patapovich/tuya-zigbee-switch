@@ -12,9 +12,9 @@
   is one-way ([two updates](./updating.md#avatto-zdms16-2-two-updates-to-120))
 - The ZDMS16-1 and the `fjms2pi9` names are untested but offered by the default index; other
   TS110E names are experimental ([ts110e.md](./ts110e.md#other-names-experimental))
-- Made for Zigbee2MQTT. ZHA gets each channel as a light with its settings and the wall switch
-  gestures as events, but no install or update of Open Dimmer and no custom curve table;
-  checked in software against ZHA, not on hardware
+- Made for Zigbee2MQTT. ZHA gets each channel as a light with its settings, the wall switch
+  gestures as events, the dimming MCU's readings and the MCU flasher, but no custom curve
+  table; one ZDMS16-2 has been converted under ZHA by a user, the TS110E is untried there
   ([updating.md](./updating.md#dimmers-under-zha)). HOMEd gets nothing
 - Zigbee2MQTT publishes the converter file's whole text in one MQTT message
   (`zigbee2mqtt/bridge/converters`), and a broker that takes at most 1 MB per message (EMQX
