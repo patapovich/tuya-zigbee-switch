@@ -7,6 +7,11 @@
       the one of the build before, the section starts with a "Carries Open Dimmer X.Y.Z" bullet;
       a build with nothing else new says it was rebuilt. A build that already has its section is
       left as it is (exit 0).
+  home_dimmer_changelog.py kept --build 1.1.3-<id> [--date YYYY-MM-DD] [FILE]
+      a change with no firmware change (helper_scripts/firmware_change.py: the build branch
+      keeps the images of build <id>): "## Next" becomes "## Converter, quirk and docs update
+      (date), firmware stays 1.1.3-<id>" and an empty "## Next" opens above it. An empty
+      "## Next" is left as it is.
   home_dimmer_changelog.py section BUILD [FILE]
       prints the section of a build: "1.1.3-<id>" or the id alone, also shortened to its first
       7 characters (git may abbreviate a hash differently in another clone). Exit 1 if none.
@@ -22,6 +27,7 @@ from pathlib import Path
 DEFAULT = Path(__file__).resolve().parents[1] / "docs" / "changelog_home_dimmer.md"
 NEXT = "## Next"
 HEADING = re.compile(r"^## (\S+) \(([0-9-]+)\)(?:, carries (?:Open Dimmer (\S+)|no Open Dimmer image))?\s*$")
+KEPT = re.compile(r"^## Converter, quirk and docs update \(([0-9-]+)\), firmware stays (\S+)\s*$")
 BUILD = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{7,16}$")
 VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 
@@ -95,6 +101,28 @@ def stamp(text: str, build: str, carries: str, date: str) -> str:
     return "\n".join(out).rstrip("\n") + "\n"
 
 
+def kept(text: str, build: str, date: str) -> str:
+    """Next becomes the section of a change that kept the firmware of the build (no new build)."""
+    if not BUILD.match(build):
+        raise ValueError(f"not a build 1.1.3-<id>: {build!r}")
+    head, sections = split(text)
+    nexts = [i for i, (h, _) in enumerate(sections) if h == NEXT]
+    if len(nexts) != 1:
+        raise ValueError("the changelog needs exactly one '## Next' section")
+    i = nexts[0]
+    body = bullets(sections[i][1])
+    if not body:
+        return text
+    sections[i:i + 1] = [(NEXT, [""]),
+                         (f"## Converter, quirk and docs update ({date}), firmware stays {build}",
+                          [""] + body + [""])]
+    out = list(head)
+    for h, b in sections:
+        out.append(h)
+        out.extend(b)
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
 def section(text: str, build: str) -> str | None:
     for h, body in split(text)[1]:
         if matches(h, build):
@@ -110,6 +138,10 @@ def main(argv: list[str]) -> int:
     s.add_argument("--carries", required=True)
     s.add_argument("--date", default=datetime.date.today().isoformat())
     s.add_argument("file", nargs="?", type=Path, default=DEFAULT)
+    k = sub.add_parser("kept")
+    k.add_argument("--build", required=True)
+    k.add_argument("--date", default=datetime.date.today().isoformat())
+    k.add_argument("file", nargs="?", type=Path, default=DEFAULT)
     q = sub.add_parser("section")
     q.add_argument("build")
     q.add_argument("file", nargs="?", type=Path, default=DEFAULT)
@@ -126,6 +158,18 @@ def main(argv: list[str]) -> int:
         else:
             a.file.write_text(new, encoding="utf-8")
             print(f"{a.build}: section written")
+        return 0
+    if a.cmd == "kept":
+        try:
+            new = kept(text, a.build, a.date)
+        except ValueError as e:
+            print(f"home_dimmer_changelog: {e}", file=sys.stderr)
+            return 2
+        if new == text:
+            print("Next is empty: nothing to write")
+        else:
+            a.file.write_text(new, encoding="utf-8")
+            print(f"Next written as an update that keeps {a.build}")
         return 0
     found = section(text, a.build)
     if found is None:

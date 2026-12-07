@@ -104,12 +104,51 @@ def test_cli_stamp_and_section(tmp_path):
     assert run("stamp", "--build", "nope", "--carries", "2.1.13", str(f)).returncode == 2
 
 
+def test_kept_turns_next_into_an_update_without_a_build():
+    out = hdc.kept(SAMPLE, "1.1.3-ed1016b5", "2026-11-19")
+    _, sections = hdc.split(out)
+    assert [h for h, _ in sections][:3] == [
+        "## Next",
+        "## Converter, quirk and docs update (2026-11-19), firmware stays 1.1.3-ed1016b5",
+        "## 1.1.3-ed1016b5 (2026-11-18), carries Open Dimmer 2.1.12"]
+    assert hdc.bullets(sections[0][1]) == []
+    assert hdc.bullets(sections[1][1]) == ["- A new thing,", "  wrapped.", "- Another."]
+    assert hdc.KEPT.match(sections[1][0])
+    # not a build: its heading is no build's section, the build's own section is unchanged
+    assert not hdc.HEADING.match(sections[1][0])
+    assert hdc.section(out, "ed1016b5").startswith("## 1.1.3-ed1016b5 (2026-11-18)")
+    # the next build stamps only what came after, and still knows the carried version
+    later = hdc.stamp(out.replace("## Next\n", "## Next\n\n- Later.\n", 1),
+                      "1.1.3-0a1b2c3d", "2.1.12", "2026-11-20")
+    assert hdc.section(later, "0a1b2c3d") == "## 1.1.3-0a1b2c3d (2026-11-20), carries Open Dimmer 2.1.12\n\n- Later."
+
+
+def test_kept_leaves_an_empty_next_and_refuses_a_bad_build():
+    empty = hdc.kept(SAMPLE, "1.1.3-ed1016b5", "2026-11-19").replace(
+        "## Converter, quirk and docs update (2026-11-19), firmware stays 1.1.3-ed1016b5\n\n"
+        "- A new thing,\n  wrapped.\n- Another.\n\n", "", 1)
+    assert hdc.kept(empty, "1.1.3-ed1016b5", "2026-11-20") == empty
+    with pytest.raises(ValueError):
+        hdc.kept(SAMPLE, "nope", "2026-11-19")
+
+
+def test_cli_kept(tmp_path):
+    f = tmp_path / "c.md"
+    f.write_text(SAMPLE, encoding="utf-8")
+    r = run("kept", "--build", "1.1.3-ed1016b5", "--date", "2026-11-19", str(f))
+    assert r.returncode == 0 and "keeps 1.1.3-ed1016b5" in r.stdout
+    assert "firmware stays 1.1.3-ed1016b5" in f.read_text(encoding="utf-8")
+    r = run("kept", "--build", "1.1.3-ed1016b5", str(f))
+    assert r.returncode == 0 and "Next is empty" in r.stdout
+    assert run("kept", "--build", "nope", str(f)).returncode == 2
+
+
 def test_the_branch_changelog_parses_and_can_be_stamped():
     text = CHANGELOG.read_text(encoding="utf-8")
     head, sections = hdc.split(text)
     assert [h for h, _ in sections].count("## Next") == 1
     for h, body in sections:
-        assert h == "## Next" or hdc.HEADING.match(h), h
+        assert h == "## Next" or hdc.HEADING.match(h) or hdc.KEPT.match(h), h
         assert h == "## Next" or hdc.bullets(body), f"{h} has no bullets"
     out = hdc.stamp(text, "1.1.3-0a1b2c3d", "9.9.9", "2026-12-31")
     assert hdc.section(out, "0a1b2c3d").startswith(

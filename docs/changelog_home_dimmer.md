@@ -5,6 +5,11 @@ ZDMS16-1 with Open Dimmer, the open-source firmware of their PY32F002A dimming M
 the Tuya TS110E), built on `home-dimmer_build`. Each heading is the build as Zigbee2MQTT shows it (`swBuildId`) with its
 date and the Open Dimmer version it carries. "Next" collects what the next build gets.
 
+A change that reaches no image (the converter, the quirk, the docs) makes no build: the module
+firmware and the OTA index stay as they are, so no unit is offered an update to the same
+firmware. Its section is "Converter, quirk and docs update (date), firmware stays <build>"
+(`helper_scripts/firmware_change.py` decides, `home_dimmer_changelog.py kept` writes it).
+
 The fork's py32-bump workflow turns "Next" into the section of the build it starts, with the
 carried Open Dimmer version, and opens an empty "Next"
 (`helper_scripts/home_dimmer_changelog.py`). A build by hand gets its section the same way:
@@ -13,6 +18,12 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
 [release notes](https://github.com/patapovich/open-dimmer/releases).
 
 ## Next
+
+- No firmware change. CI: a change of the converter, the quirk or the docs alone no longer
+  makes a new build. The Zigbee firmware's file version grows with every commit, so each such
+  build offered every unit an update to the same firmware (1.2.0-0db0bef9, -f91532a5 and
+  -81b92b4c). Now the build branch keeps its images and OTA index, and only the converters,
+  the quirk and the supported devices list are made anew.
 
 ## 1.2.0-81b92b4c (2026-12-06), carries Open Dimmer 2.2.8
 
