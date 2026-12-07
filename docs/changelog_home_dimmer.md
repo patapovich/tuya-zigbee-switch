@@ -19,6 +19,8 @@ changelog is [changelog_fw.md](changelog_fw.md); Open Dimmer's own changes are i
 
 ## Next
 
+## Converter, quirk and docs update (2026-12-07), firmware stays 1.2.0-81b92b4c
+
 - No firmware change. CI: a change of the converter, the quirk or the docs alone no longer
   makes a new build. The Zigbee firmware's file version grows with every commit, so each such
   build offered every unit an update to the same firmware (1.2.0-0db0bef9, -f91532a5 and
