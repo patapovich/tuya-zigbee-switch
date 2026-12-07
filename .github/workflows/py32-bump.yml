@@ -220,7 +220,6 @@ jobs:
             [ "$busy" = "0" ] && break
             echo "waiting for $busy running module build(s)"; sleep 30
           done
-          git fetch -q origin fork-ci
           if [ -n "$KEEP" ]; then
             git fetch -q origin home-dimmer_build
             if [ "$(git rev-parse origin/home-dimmer_build)" != "$KEPT_FROM" ]; then
@@ -228,6 +227,8 @@ jobs:
               exit 0
             fi
           fi
+          # the last fetch: FETCH_HEAD is the commit to cherry-pick
+          git fetch -q origin fork-ci
           git checkout -q -B home-dimmer_build
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             cherry-pick FETCH_HEAD
