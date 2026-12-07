@@ -14,6 +14,11 @@ run-name: Carry PY32 ${{ inputs.py32_tag || github.event.client_payload.tag || '
 # Every change of home-dimmer gets its module firmware too: home-dimmer_build older than
 # home-dimmer (any file but the build changelog differs) is built again, by the hourly check or
 # at once by home-dimmer's test workflow, which starts this one after a push's tests pass.
+# A change that reaches no image (home-dimmer's helper_scripts/firmware_change.py decides: the
+# converter, the quirk, the docs) gets no new build: the branch is cut again with the images and
+# OTA index files of the build it holds, and only the converters, the quirk, the HOMEd extension
+# and the supported devices list are made anew. A build's file version grows with every commit,
+# so a build for such a change offered every unit an update to the same firmware.
 
 on:
   schedule:
@@ -119,9 +124,14 @@ jobs:
 
       # Is home-dimmer_build cut from the home-dimmer of now? Its base is where it leaves
       # home-dimmer; a later commit that changes only the build changelog (a build's own stamp)
-      # needs no build.
+      # needs no build. A change that reaches no image keeps the build the branch holds (keep:
+      # its id); a carried release and force always build. Without firmware_change.py on
+      # home-dimmer every change builds, as before.
       - name: Build branch up to date
         id: stale
+        env:
+          CARRY: ${{ steps.rel.outputs.change }}
+          FORCE: ${{ inputs.force || false }}
         run: |
           set -e
           git fetch -q origin home-dimmer_build
@@ -129,16 +139,29 @@ jobs:
           if git diff --quiet "$base" HEAD -- . ':(exclude)docs/changelog_home_dimmer.md'; then
             echo "stale=false" >> "$GITHUB_OUTPUT"
             echo "home-dimmer_build is cut from $(git rev-parse --short "$base"): up to date"
-          else
-            echo "stale=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::home-dimmer changed since home-dimmer_build was cut from $(git rev-parse --short "$base"): building"
+            exit 0
           fi
+          echo "stale=true" >> "$GITHUB_OUTPUT"
+          echo "home-dimmer changed since home-dimmer_build was cut from $(git rev-parse --short "$base")"
+          verdict=build
+          if [ "$CARRY" != true ] && [ "$FORCE" != true ] && [ -f helper_scripts/firmware_change.py ]; then
+            verdict=$(python3 helper_scripts/firmware_change.py --base "$base" --build-branch origin/home-dimmer_build || echo build)
+          fi
+          case "$verdict" in
+            "keep "*)
+              echo "keep=${verdict#keep }" >> "$GITHUB_OUTPUT"
+              echo "kept_from=$(git rev-parse origin/home-dimmer_build)" >> "$GITHUB_OUTPUT"
+              echo "::notice::no firmware change: the build branch keeps build ${verdict#keep } (no new OTA version), converters and quirk made anew"
+              ;;
+            *)
+              echo "::notice::building";;
+          esac
 
       # apt through home-dimmer's .github/ci/apt.sh (Azure mirror first, time limits, one retry on
       # the main archive; .deb files cached by their exact versions).
       - name: Packages (versions)
         id: apt
-        if: steps.rel.outputs.change == 'true' || inputs.force || steps.stale.outputs.stale == 'true'
+        if: steps.stale.outputs.keep == '' && (steps.rel.outputs.change == 'true' || inputs.force || steps.stale.outputs.stale == 'true')
         timeout-minutes: 6
         run: |
           .github/ci/apt.sh --mirrors
@@ -156,7 +179,7 @@ jobs:
       # The suite runs serially here (about 0.4 s per test on the runner: 13 min for the 1900
       # tests of 1.1.3, about 26 min for the 3700 of 1.2.0), so the limit leaves room for it.
       - name: Lint and tests with the image
-        if: steps.rel.outputs.change == 'true' || inputs.force || steps.stale.outputs.stale == 'true'
+        if: steps.stale.outputs.keep == '' && (steps.rel.outputs.change == 'true' || inputs.force || steps.stale.outputs.stale == 'true')
         timeout-minutes: 60
         run: |
           .github/ci/apt.sh install-cached make python3 python3-pytest python3-yaml python3-jinja2 uncrustify
@@ -186,6 +209,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PUSH_TOKEN: ${{ secrets.BUMP_PUSH_TOKEN }}
+          KEEP: ${{ steps.stale.outputs.keep }}
+          KEPT_FROM: ${{ steps.stale.outputs.kept_from }}
         run: |
           set -e
           # one module build at a time: each one pushes its firmware commit to the branch
@@ -196,9 +221,29 @@ jobs:
             echo "waiting for $busy running module build(s)"; sleep 30
           done
           git fetch -q origin fork-ci
+          if [ -n "$KEEP" ]; then
+            git fetch -q origin home-dimmer_build
+            if [ "$(git rev-parse origin/home-dimmer_build)" != "$KEPT_FROM" ]; then
+              echo "::warning::home-dimmer_build moved during this run: nothing done, the next check decides again"
+              exit 0
+            fi
+          fi
           git checkout -q -B home-dimmer_build
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             cherry-pick FETCH_HEAD
+          if [ -n "$KEEP" ]; then
+            # No firmware change: the images and OTA index files of build $KEEP stay as they are
+            # (no unit is offered anything new); the converters, the quirk, the HOMEd extension
+            # and the supported devices list are made anew, as the build workflow makes them.
+            git rm -rq --ignore-unmatch bin zigbee2mqtt/ota
+            git checkout "$KEPT_FROM" -- bin zigbee2mqtt/ota
+            make setup_venv
+            . .venv/bin/activate
+            make tools/update_converters tools/update_zha_quirk tools/update_homed_extension tools/update_supported_devices
+            git add bin zigbee2mqtt zha homed docs/supported_devices.md
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -qm "Keep the firmware of build $KEEP; update converters, quirks, extensions and supported devices list"
+          fi
           # GITHUB_TOKEN may not push a branch whose workflow files change (refused for a GitHub
           # App): with the secret BUMP_PUSH_TOKEN (contents + workflows) the build branch goes out
           # with it; without, as before (then a change of .github/workflows on home-dimmer needs one
@@ -209,6 +254,11 @@ jobs:
           else
             git push -f origin home-dimmer_build
           fi
+          if [ -n "$KEEP" ]; then
+            echo "build=$KEEP" >> "$GITHUB_OUTPUT"
+            echo "::notice::home-dimmer_build keeps build $KEEP: no new OTA version"
+            exit 0
+          fi
           # the build's id as board.mk makes it (VERSION_STR), from the head just pushed
           build=$(echo "$(cat VERSION)-$(git rev-parse --short HEAD)" | cut -c1-16)
           echo "build=$build" >> "$GITHUB_OUTPUT"
@@ -218,23 +268,38 @@ jobs:
       # docs/changelog_home_dimmer.md: "Next" becomes the section of this build (with the Open
       # Dimmer version it carries). After the build branch was cut, as its head names the build;
       # the build itself does not depend on it. A failure here only warns.
+      # A kept build (no firmware change): "Next" becomes an update section that names the build
+      # that stays (home_dimmer_changelog.py kept). Its commit message starts with "Changelog:
+      # build" too, so home-dimmer's test workflow does not start this one again for it.
       - name: Changelog of the build
         if: steps.build.outputs.build != ''
         env:
           BUILD: ${{ steps.build.outputs.build }}
+          KEEP: ${{ steps.stale.outputs.keep }}
         run: |
           git checkout -q home-dimmer
           if [ ! -f helper_scripts/home_dimmer_changelog.py ]; then
             echo "::notice::home-dimmer has no build changelog"
             exit 0
           fi
-          carried=$(sed -n 's/.*own MCU firmware: version \([0-9.]*\).*/\1/p' src/zigbee/secondary_mcu_image.c | head -1)
-          python3 helper_scripts/home_dimmer_changelog.py stamp --build "$BUILD" --carries "$carried" ||
-            { echo "::warning::changelog not stamped for $BUILD"; exit 0; }
+          if [ -n "$KEEP" ]; then
+            python3 helper_scripts/home_dimmer_changelog.py kept --build "$BUILD" ||
+              { echo "::warning::changelog not written for the update that keeps $BUILD"; exit 0; }
+            message="Changelog: build $BUILD kept, no new firmware"
+          else
+            carried=$(sed -n 's/.*own MCU firmware: version \([0-9.]*\).*/\1/p' src/zigbee/secondary_mcu_image.c | head -1)
+            python3 helper_scripts/home_dimmer_changelog.py stamp --build "$BUILD" --carries "$carried" ||
+              { echo "::warning::changelog not stamped for $BUILD"; exit 0; }
+            message="Changelog: build $BUILD"
+          fi
           git add docs/changelog_home_dimmer.md
           if ! git diff --cached --quiet; then
             git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit -qm "Changelog: build $BUILD"
+              commit -qm "$message"
             git push origin HEAD:home-dimmer || echo "::warning::changelog of $BUILD not pushed (home-dimmer moved?)"
           fi
-          python3 helper_scripts/home_dimmer_changelog.py section "$BUILD" >> "$GITHUB_STEP_SUMMARY" || true
+          if [ -n "$KEEP" ]; then
+            echo "No firmware change: build $BUILD stays, converters and quirk made anew." >> "$GITHUB_STEP_SUMMARY"
+          else
+            python3 helper_scripts/home_dimmer_changelog.py section "$BUILD" >> "$GITHUB_STEP_SUMMARY" || true
+          fi
